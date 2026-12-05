@@ -249,13 +249,13 @@ def handle_client_message(client: str, text: str) -> MessageOut:
     # New message without an RFQ: screen it first (no price is ever given to these)
     if N.detect_intent(text).intent == "SUSPICIOUS":
         log("guardrail", None, "system", {"text": text}, "Suspicious message before any RFQ", client)
-        S.outbox.setdefault(client, []).append({"ts": now.isoformat(), "rfq_id": None, "text": MSG_GUARDRAIL,
+        S.outbox.setdefault(client, []).append({"ts": now_utc().isoformat(), "rfq_id": None, "text": MSG_GUARDRAIL,
                                                 "quote": None})
         return MessageOut(rfq_id=None, status="GUARDRAIL", client_message=MSG_GUARDRAIL)
 
     parsed = safe(lambda: parse_rfq(text), None, "parse_rfq", None, client)
     if parsed is None:
-        S.outbox.setdefault(client, []).append({"ts": now.isoformat(), "rfq_id": None, "text": MSG_NEED_DETAILS,
+        S.outbox.setdefault(client, []).append({"ts": now_utc().isoformat(), "rfq_id": None, "text": MSG_NEED_DETAILS,
                                                 "quote": None})
         return MessageOut(rfq_id=None, status="NEED_DETAILS", client_message=MSG_NEED_DETAILS)
     rfq = parsed.model_copy(update={"id": f"rfq-{uuid.uuid4().hex[:8]}", "client": client, "raw_text": text})
@@ -263,7 +263,7 @@ def handle_client_message(client: str, text: str) -> MessageOut:
 
     constraints = safe(lambda: get_constraints(rfq), None, "get_constraints", rfq.id, client)
     if constraints is None:
-        S.outbox.setdefault(client, []).append({"ts": now.isoformat(), "rfq_id": rfq.id, "text": MSG_HOLD,
+        S.outbox.setdefault(client, []).append({"ts": now_utc().isoformat(), "rfq_id": rfq.id, "text": MSG_HOLD,
                                                 "quote": None})
         return MessageOut(rfq_id=rfq.id, status="ERROR", client_message=MSG_HOLD)
 

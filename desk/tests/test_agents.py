@@ -1,5 +1,9 @@
 """Person A tests, no Ollama / Cognee needed. Run from desk/: python -m pytest tests/test_agents.py -q"""
 import os
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent))
+import isolation  # noqa: E402,F401  (runtime files and MongoDB isolated, also under unittest)
 
 os.environ["USE_FAKE_AGENTS"] = "false"
 os.environ["AGENT_LLM_PARSE"] = "false"
