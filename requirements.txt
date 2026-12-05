@@ -1,5 +1,6 @@
 # Person A
-google-genai
+openai
+pydantic
 cognee
 
 # Person B

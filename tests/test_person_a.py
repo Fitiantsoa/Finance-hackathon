@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-os.environ["USE_GEMINI"] = "0"
+os.environ["USE_LLM"] = "0"
 os.environ["USE_COGNEE"] = "0"
 
 from contracts import Decision, Outcome  # noqa: E402

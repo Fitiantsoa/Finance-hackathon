@@ -1,7 +1,7 @@
 """Scripted "tough client" for reproducible demos.
 
 Default: plays the fixed lines from mock_data/demo_scenarios.json.
-improvise=True: asks Gemini for a short tough reply instead (falls back to the script).
+improvise=True: asks Gemma for a short tough reply instead (falls back to the script).
 """
 from __future__ import annotations
 

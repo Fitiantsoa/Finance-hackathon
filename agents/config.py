@@ -25,9 +25,12 @@ def _load_dotenv() -> None:
 
 _load_dotenv()
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-USE_GEMINI = os.getenv("USE_GEMINI", "1") == "1" and bool(GEMINI_API_KEY)
+# LLM: Gemma via Ollama's OpenAI-compatible endpoint (no key needed).
+# USE_LLM=0 forces the regex/template fallbacks (USE_GEMINI is the legacy name, still honoured).
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+GEMMA_MODEL = os.getenv("GEMMA_MODEL", "gemma4:26b")
+LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "60"))
+USE_LLM = os.getenv("USE_LLM", os.getenv("USE_GEMINI", "1")) == "1"
 
 COGNEE_SERVICE_URL = os.getenv("COGNEE_SERVICE_URL", "")
 COGNEE_API_KEY = os.getenv("COGNEE_API_KEY", "")
