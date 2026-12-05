@@ -32,8 +32,28 @@ def get_constraints(rfq: RFQ) -> list[Constraint]:
 
 
 def write_reply(rfq: RFQ, decision: Decision) -> str:
-    price = f"{decision.price:.5f}" if decision.price is not None else "n/a"
-    return f"[fake] {rfq.pair} {rfq.tenor} {rfq.notional:g}m: we can show {price} ({decision.status.value})."
+    # decision.reasons carries only public reply hints from the engine (engine.negotiation.PUBLIC_HINTS).
+    hints = set(decision.reasons)
+    price = f"{decision.price:.5f}".rstrip("0") if decision.price is not None else "n/a"
+    if "feedback_request" in hints:
+        return "Thanks for the request. If you can share, were we close?"
+    if "feedback_thanks" in hints:
+        return "[fake] Thanks a lot for the feedback."
+    if "checking" in hints:
+        return "[fake] Let me check with the desk, one moment."
+    if decision.status.value == "WON":
+        verb = "buy" if rfq.side == "buy" else "sell"
+        return f"[fake] Done: you {verb} {rfq.notional:g}m {rfq.pair} {rfq.tenor} at {price}."
+    if decision.status.value == "LOST":
+        return "[fake] Understood, thanks for the request."
+    text = f"[fake] {rfq.pair} {rfq.tenor} {rfq.notional:g}m: we can show {price} ({decision.status.value})"
+    if "price_refreshed" in hints:
+        text += ", price refreshed"
+    if "clarify" in hints:
+        text += ". Sorry, could you clarify what you need?"
+    if "best_price" in hints:
+        text += ". This is our best price"
+    return text + "."
 
 
 def record_outcome(outcome: Outcome) -> None:
