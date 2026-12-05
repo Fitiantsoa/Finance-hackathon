@@ -1,0 +1,6 @@
+{
+  "northwind": {"name": "Northwind Capital", "type": "fund", "known": true},
+  "acme": {"name": "ACME Corp", "type": "corporate", "known": true},
+  "globex": {"name": "Globex Asset Management", "type": "fund", "known": true},
+  "initech": {"name": "Initech Treasury", "type": "corporate", "known": false}
+}

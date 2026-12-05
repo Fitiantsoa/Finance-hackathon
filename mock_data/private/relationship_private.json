@@ -1,0 +1,20 @@
+{
+  "_note": "PRIVATE to the relationship agent. Dated facts: the newest one wins, older ones are superseded. Two different values on the same date = conflict.",
+  "facts": [
+    {"client": "northwind", "key": "tier", "value": 1, "date": "2026-06-01", "source": "crm"},
+    {"client": "northwind", "key": "annual_revenue_usd", "value": 4200000, "date": "2026-06-01", "source": "crm"},
+
+    {"client": "acme", "key": "tier", "value": 2, "date": "2026-09-15", "source": "crm"},
+    {"client": "acme", "key": "strategic", "value": true, "date": "2026-09-15", "source": "sales note"},
+    {"client": "acme", "key": "min_margin_pips", "value": 0.3, "date": "2026-09-15", "source": "sales note"},
+
+    {"client": "globex", "key": "tier", "value": 1, "date": "2025-02-10", "source": "crm"},
+    {"client": "globex", "key": "tier", "value": 3, "date": "2026-11-20", "source": "sales note: downgraded after late payment"},
+    {"client": "globex", "key": "strategic", "value": true, "date": "2026-11-20", "source": "head of sales: win back their flow"},
+    {"client": "globex", "key": "desired_margin_pips", "value": 0.5, "date": "2026-11-20", "source": "head of sales"},
+    {"client": "globex", "key": "min_margin_pips", "value": 0.3, "date": "2026-11-20", "source": "head of sales"},
+
+    {"client": "initech", "key": "tier", "value": 3, "date": "2026-12-01", "source": "onboarding"},
+    {"client": "initech", "key": "tier", "value": 2, "date": "2026-12-01", "source": "salesperson email"}
+  ]
+}

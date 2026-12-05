@@ -1,0 +1,18 @@
+{
+  "regime": "normal",
+  "pairs": {
+    "EURUSD": {
+      "mid": 1.0850,
+      "spread_pips": 0.4,
+      "forward_points_pips": {"SPOT": 0, "1W": 2.1, "1M": 9.0, "3M": 27.5, "6M": 54.0, "1Y": 105.0}
+    },
+    "GBPUSD": {
+      "mid": 1.2700,
+      "spread_pips": 0.6,
+      "forward_points_pips": {"SPOT": 0, "1W": 1.5, "1M": 6.2, "3M": 18.8, "6M": 37.0, "1Y": 72.0}
+    }
+  },
+  "news": [
+    {"time": "2026-12-05T10:58:00Z", "headline": "ECB speaker hints at faster rate cuts", "impact": "high"}
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "_note": "PRIVATE to the revenue agent.",
+  "default": {"target_pips": 1.2, "floor_pips": 0.6},
+  "by_tier": {
+    "1": {"target_pips": 0.8, "floor_pips": 0.4},
+    "2": {"target_pips": 1.2, "floor_pips": 0.6},
+    "3": {"target_pips": 1.5, "floor_pips": 0.8}
+  },
+  "hard_min_pips": 0.3
+}

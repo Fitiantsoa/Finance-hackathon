@@ -1,0 +1,10 @@
+# Person A
+google-genai
+cognee
+
+# Person B
+fastapi
+uvicorn
+streamlit
+pymongo
+requests

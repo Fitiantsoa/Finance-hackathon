@@ -1,0 +1,6 @@
+{
+  "_note": "PRIVATE to the trader agent. Never shown to the negotiator or the client.",
+  "positions": {"EURUSD": {"EUR_millions": 120}},
+  "axes": {"EURUSD": {"direction": "sell", "improve_pips": 0.4, "max_size": 50, "min_margin_with_axe_pips": 0.2}},
+  "restricted": ["USDRUB"]
+}

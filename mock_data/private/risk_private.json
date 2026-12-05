@@ -1,0 +1,7 @@
+{
+  "_note": "PRIVATE to the risk agent.",
+  "credit_lines_millions": {"northwind": 300, "acme": 40, "globex": 60, "initech": 0},
+  "auto_quote_limit_millions": {"northwind": 10, "acme": 5, "globex": 5, "initech": 0},
+  "restricted_pairs": ["USDRUB"],
+  "alerts": {"initech": "KYC not complete"}
+}
