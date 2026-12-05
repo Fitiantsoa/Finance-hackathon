@@ -1,23 +1,26 @@
 {
   "valtera": {
     "name": "Valtera Capital",
+    "status": "active",
     "tier": 1,
-    "credit_limit_usd": 500000000,
-    "credit_used_usd": 120000000,
+    "credit_limit": 25.0,
+    "credit_used": 6.0,
     "notes": [{"date": "2026-09-01", "text": "Strategic fund client, trades EURUSD forwards weekly."}]
   },
   "brightmoor": {
     "name": "Brightmoor Logistics",
+    "status": "active",
     "tier": 2,
-    "credit_limit_usd": 150000000,
-    "credit_used_usd": 60000000,
+    "credit_limit": 8.0,
+    "credit_used": 3.0,
     "notes": [{"date": "2026-10-15", "text": "Corporate hedger, price-sensitive, often asks two banks."}]
   },
   "quillon": {
     "name": "Quillon Industries",
+    "status": "active",
     "tier": 3,
-    "credit_limit_usd": 40000000,
-    "credit_used_usd": 30000000,
+    "credit_limit": 2.0,
+    "credit_used": 0.5,
     "notes": [
       {"date": "2025-03-10", "text": "Tier 1, strategic account. Tight pricing approved."},
       {"date": "2026-11-20", "text": "Downgraded to tier 3 after late payment. Standard margins only."}
