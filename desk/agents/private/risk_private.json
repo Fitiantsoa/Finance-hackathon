@@ -1,0 +1,7 @@
+{
+  "_note": "PRIVATE to the risk agent. Credit lines come from data/clients.json.",
+  "restricted_pairs": ["USDRUB", "USDTRY"],
+  "alerts": {},
+  "auto_quote_limit_m": {"valtera": 10, "brightmoor": 5, "quillon": 2},
+  "base_ccy_to_usd": {"EUR": 1.085, "GBP": 1.27, "USD": 1.0, "AUD": 0.66, "NZD": 0.6, "CHF": 1.13, "CAD": 0.73, "JPY": 0.0066}
+}

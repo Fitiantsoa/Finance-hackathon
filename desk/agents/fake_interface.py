@@ -5,8 +5,8 @@ from __future__ import annotations
 from shared.contracts import RFQ, Constraint, Decision, Outcome
 
 
-def parse_rfq(text: str) -> RFQ:
-    return RFQ(id="rfq-fake-001", client="valtera", pair="EURUSD", side="buy",
+def parse_rfq(text: str, client: str | None = None) -> RFQ:
+    return RFQ(id="rfq-fake-001", client=client or "valtera", pair="EURUSD", side="buy",
                notional=25.0, tenor="3M", raw_text=text)
 
 
@@ -42,3 +42,15 @@ def record_outcome(outcome: Outcome) -> None:
 
 def record_sales_decision(client: str, conflict: str, choice: str) -> None:
     return None
+
+
+# Extras (same names as interface.py)
+from .screen import parse_counter, screen as screen_message  # noqa: E402,F401
+
+
+def reset_state() -> None:
+    return None
+
+
+def deal_room(rfq_id: str | None = None) -> list:
+    return []

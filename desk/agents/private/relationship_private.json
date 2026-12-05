@@ -1,0 +1,6 @@
+{
+  "_note": "PRIVATE to the relationship agent. Tier and dated notes come from data/clients.json.",
+  "margin_by_tier": {"1": {"floor": 0.2, "target": 0.8}, "2": {"floor": 0.5, "target": 1.5}, "3": {"floor": 1.0, "target": 2.5}},
+  "hard_min_pips": 0.2,
+  "learning_bounds": {"min": -0.4, "max": 0.3, "loss_step": -0.1, "quick_win_step": 0.05}
+}

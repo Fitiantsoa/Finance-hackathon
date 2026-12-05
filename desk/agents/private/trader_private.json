@@ -1,0 +1,7 @@
+{
+  "_note": "PRIVATE to the trader agent. Never published, never shown to the negotiator or the client.",
+  "positions_millions": {"EUR": 120, "GBP": -15, "JPY": 0},
+  "axes": {
+    "EURUSD": {"bank_wants_to": "sell", "improve_pips": 0.4, "max_size_m": 50, "min_margin_with_axe_pips": 0.2}
+  }
+}
