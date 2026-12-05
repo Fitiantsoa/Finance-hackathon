@@ -30,6 +30,7 @@ CONCESSION_SCHEDULE = [0.5, 0.25, 0.10]   # share of (current - floor) given on 
 MIN_STEP_PIPS = 0.1                       # margins move in 0.1 pip steps
 MAX_ROUNDS = 3
 CLIENT_TIMEOUT_SECONDS = 60
+MIN_SALES_MARGIN_PIPS = 0.1               # hard limit for a sales margin override
 PRICE_TOLERANCE = 0.05                    # a number within 5% of the mid is read as a price
 
 # Public reply hints: the only thing besides price and round the negotiator receives.
@@ -178,6 +179,7 @@ class Negotiation(BaseModel):
     feedback_category: FeedbackCategory | None = None
     feedback_pips: float | None = None
     last_reply: str = ""
+    sales_override: bool = False        # sales edited a reply or forced the margin
 
 
 def reset_memory() -> None:
@@ -275,7 +277,8 @@ def _close(neg: Negotiation, won: bool, now: datetime, reason: str | None = None
             text = _reply(neg, now, [HINT_FEEDBACK_REQUEST], with_price=False)
         else:
             text = _reply(neg, now, with_price=False)
-    neg.outcome = Outcome(rfq_id=neg.rfq.id, won=won, final_margin=neg.final_margin, rounds=neg.round)
+    neg.outcome = Outcome(rfq_id=neg.rfq.id, won=won, final_margin=neg.final_margin, rounds=neg.round,
+                          sales_override=neg.sales_override)
     record_outcome(neg.outcome)
     _audit(neg, "outcome", "system", {"outcome": neg.outcome, "lost_reason": reason,
                                       "credit_used_after": neg.client_profile.get("credit_used")},
@@ -440,6 +443,23 @@ def trader_decision(neg: Negotiation, approved: bool, now: datetime | None = Non
     neg.best_price_said = True               # next refusal ends the negotiation
     neg.final_offer = True
     return neg, _reply(neg, now, [HINT_BEST_PRICE])
+
+
+def sales_reprice(neg: Negotiation, margin: float, by: str, now: datetime | None = None) -> str:
+    """Sales forces the margin of the current offer. Hard limits: margin >= MIN_SALES_MARGIN_PIPS,
+    and pricing never quotes through the mid (markup clamped at 0). Returns the new client reply."""
+    now = _now(now)
+    if neg.status != "OFFERED":
+        raise ValueError(f"no open offer to re-price (status {neg.status})")
+    if margin < MIN_SALES_MARGIN_PIPS:
+        raise ValueError(f"margin {margin} is below the minimum {MIN_SALES_MARGIN_PIPS} pip")
+    old = neg.current_margin
+    neg.sales_override = True
+    _reprice(neg, round(margin, 6), now)
+    _audit(neg, "sales_action", f"sales:{by}", {"action": "override_margin", "from": old, "to": margin,
+                                                 "warnings": neg.breakdown.warnings},
+           f"Sales forced the margin from {old:g} to {margin:g} pip")
+    return _reply(neg, now)
 
 
 def handle_message(text: str, client: str) -> dict:
