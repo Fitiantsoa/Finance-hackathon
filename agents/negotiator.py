@@ -3,7 +3,7 @@
 It receives ONLY the RFQ basics and Person B's Decision. It has no memory and never sees
 constraints, positions, axes or client data, so it has nothing to leak.
 
-Gemini may rephrase the message, but an output guard checks the text: if it mentions anything
+Gemma may rephrase the message, but an output guard checks the text: if it mentions anything
 confidential or a number that is not in the decision, the safe template is used instead.
 """
 from __future__ import annotations

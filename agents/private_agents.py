@@ -3,7 +3,7 @@
   - may read the PUBLIC deal room (constraints published before it),
   - returns a Constraint, never raw private data.
 
-The numbers are decided by code. (Optional: ask Gemini to word the `reason`.)
+The numbers are decided by code. (Optional: ask Gemma to word the `reason`.)
 """
 from __future__ import annotations
 

@@ -32,7 +32,13 @@ def chat(prompt: str, system: str | None = None, model: str | None = None) -> st
     if system:
         messages.append({"role": "system", "content": system})
     messages.append({"role": "user", "content": prompt})
-    resp = get_client().chat.completions.create(model=_model(model), messages=messages, temperature=0)  # type: ignore[arg-type]
+    resp = get_client().chat.completions.create(  # type: ignore[call-overload]
+        model=_model(model),
+        messages=messages,
+        temperature=0,
+        # Gemma 4 "thinks" by default over /v1: ~10x slower and not needed here.
+        reasoning_effort="none",
+    )
     return (resp.choices[0].message.content or "").strip()
 
 

@@ -19,7 +19,7 @@ python3 -m unittest discover tests -v      # tests, no keys needed
 ```
 contracts.py          shared data contracts (RFQ, Constraint, Decision, Outcome): change only together
 mock_data/            market prices, clients, demo scripts, and each agent's PRIVATE seed memory
-agents/               Person A: Gemini parsing, private agents, Cognee memory, negotiator, learning
+agents/               Person A: LLM parsing (Gemma via Ollama), private agents, Cognee memory, negotiator, learning
   __init__.py         the 5 functions Person B imports
 demo_person_a.py      runs Person A alone with a tiny fake engine (replace with Person B's engine)
 tests/
@@ -53,6 +53,6 @@ Margins are in pips. `side` is always the client's side.
 
 ## Modes
 
-- `USE_GEMINI=1` + `GEMINI_API_KEY`: Gemini parses messages and rephrases replies. An output guard rejects any reply that mentions confidential terms or numbers not in the decision.
+- LLM: local Gemma via Ollama's OpenAI-compatible endpoint (`ollama pull gemma4:26b`, `GEMMA_MODEL`, `OLLAMA_BASE_URL`): parses messages and rephrases replies. `USE_LLM=0` or Ollama down -> regex/template fallbacks. An output guard rejects any reply that mentions confidential terms or numbers not in the decision.
 - `USE_COGNEE=1` + Cognee Cloud keys: memory writes are mirrored to Cognee (one dataset per agent) and `cognee.improve()` runs after each negotiation. The numbers the code decides on stay in local state files, so the demo is reproducible.
 - Call `reset_state()` at the start of every demo run.
