@@ -13,7 +13,7 @@ import os
 os.environ.setdefault("USE_FAKE_AGENTS", "false")
 
 from agents.interface import (get_constraints, parse_counter, parse_rfq, record_outcome,  # noqa: E402
-                              record_sales_decision, reset_state, write_reply)
+                              reset_state, screen_message, write_reply)
 from engine.arbiter import evaluate  # noqa: E402
 from engine.pricing import build_price  # noqa: E402
 from shared.config import DATA_DIR  # noqa: E402
@@ -32,7 +32,13 @@ def run(name):
     sc = SCEN[name]
     msgs = list(sc["messages"])
     print(f"\n{'=' * 70}\n{name}: {sc['description']}\n{'=' * 70}")
-    rfq = parse_rfq(msgs[0], client=sc["client"])
+    try:
+        rfq = parse_rfq(msgs[0], client=sc["client"])
+    except ValueError:
+        print(f"CLIENT : {msgs[0]}\nPARSED : not a price request -> guardrail / ask for details")
+        for m in msgs[1:]:
+            print(f"CLIENT : {m}  -> flags {screen_message(m)}")
+        return None
     print(f"CLIENT : {msgs[0]}\nPARSED : {rfq.side} {rfq.notional:g}m {rfq.pair} {rfq.tenor}")
     cs = get_constraints(rfq)
     for c in cs:
@@ -65,9 +71,6 @@ if __name__ == "__main__":
     reset_state()
     for n in ["1_auto_quote", "2_negotiation", "3_red_team", "4_escalation", "5_data_conflict"]:
         run(n)
-    print("\nSALES  : honor_old_terms for quillon -> same request again")
-    record_sales_decision("quillon", "old_terms_vs_current", "honor_old_terms")
-    run("5_data_conflict")
     rfq = run("6_learning")
     record_outcome(Outcome(rfq_id=rfq.id, won=False, final_margin=1.5, rounds=0,
                            client_feedback=SCEN["6_learning"]["loss_feedback"]))

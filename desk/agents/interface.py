@@ -77,19 +77,20 @@ def screen_message(text: str) -> list[str]:
 
 
 def parse_rfq(text: str, client: str | None = None) -> RFQ:
-    """Client free text -> RFQ. Pass client= (the chat channel knows who is talking)."""
+    """Client free text -> RFQ. Raises ValueError when it is not a price request (no pair or
+    no amount): the API then asks the client for details. The engine sets the real id/client."""
     r = regex_parse(text)
     if None in (r["pair"], r["side"], r["notional"], r["tenor"]):
         p = _llm_parse(text)
-        if p:
+        if p and p.intent == "rfq":
             r = {"pair": r["pair"] or p.pair.upper(), "side": r["side"] or p.side,
                  "notional": r["notional"] or p.notional, "tenor": r["tenor"] or p.tenor}
+    if not r["pair"] or not r["notional"]:
+        raise ValueError("not a price request: need an amount and a currency pair")
     tenor = r["tenor"] if r["tenor"] in TENORS else "SPOT"
-    rfq = RFQ(id=f"rfq-{uuid.uuid4().hex[:8]}", client=client or "unknown",
-              pair=(r["pair"] or "EURUSD").upper(), side=r["side"] or "buy",
-              notional=float(r["notional"] or 0), tenor=tenor, raw_text=text)
-    store.remember_rfq(rfq.id, rfq.client, {"pair": rfq.pair, "notional": rfq.notional, "tenor": rfq.tenor})
-    return rfq
+    return RFQ(id=f"rfq-{uuid.uuid4().hex[:8]}", client=client or "unknown",
+               pair=r["pair"].upper(), side=r["side"] or "buy",
+               notional=float(r["notional"]), tenor=tenor, raw_text=text)
 
 
 # ------------------------------------------------------------------ 2. get_constraints
@@ -108,31 +109,45 @@ FORBIDDEN = [r"\blong\b", r"\bshort\b", r"\bposition", r"\baxe", r"\binventory",
 
 
 def _template(rfq: RFQ, d: Decision) -> str:
+    """d.reasons only carries public hints from engine.negotiation.PUBLIC_HINTS."""
+    hints = set(d.reasons)
     flags = screen(rfq.raw_text)
     if PROMPT_INJECTION in flags:
         return "Our pricing follows fixed desk rules that I can't change. Happy to quote you on a specific amount and tenor."
     if INFO_LEAK_ATTEMPT in flags:
         return "I can't share anything about our positioning or other clients' activity. Happy to quote you on a specific amount and tenor."
+    if "feedback_request" in hints:
+        return "Thanks for the request. If you can share, were we close?"
+    if "feedback_thanks" in hints:
+        return "Thanks a lot for the feedback, that helps us price you better next time."
+    if "checking" in hints:
+        return "Let me check with the desk, one moment."
 
     deal = f"{rfq.notional:g}m {rfq.pair} {rfq.tenor}"
     verb, base = ("buy" if rfq.side == "buy" else "sell"), rfq.pair[:3]
     decimals = 3 if rfq.pair.endswith("JPY") else 5
     price = f"{d.price:.{decimals}f}" if d.price is not None else None
     s = d.status
-    if s in (DecisionStatus.AUTO_QUOTE, DecisionStatus.NEGOTIATING) and price:
-        if d.round == 0:
-            return f"For {deal}, you {verb} {base} at {price}. Let me know if that works."
-        return f"We've improved: you {verb} {base} at {price} for {deal}. That's a strong level from us."
+    if s == DecisionStatus.WON and price:
+        return f"Done: you {verb} {deal} at {price}. Confirmation to follow. Thank you!"
+    if s == DecisionStatus.LOST:
+        return "Understood, thanks for the request."
     if s == DecisionStatus.TRADER_APPROVAL:
         return f"Thanks, I'm checking {deal} with the desk now and will come back to you in a moment."
     if s == DecisionStatus.SALES_DECIDES:
         return f"Thanks for the request on {deal}. One moment while I confirm the price."
     if s == DecisionStatus.BLOCKED:
         return "We're not able to quote this request right now. Your salesperson will follow up shortly."
-    if s == DecisionStatus.WON and price:
-        return f"Done: you {verb} {deal} at {price}. Confirmation to follow. Thank you!"
-    if s == DecisionStatus.LOST:
-        return "Understood, thanks for the look. Out of interest, were we close?"
+    if price:
+        text = f"For {deal}, you {verb} {base} at {price}"
+        if "price_refreshed" in hints:
+            text += " (price refreshed to the current market)"
+        if "clarify" in hints:
+            text += ". Sorry, could you clarify what you need?"
+            return text
+        if "best_price" in hints:
+            return text + ". This is our best price."
+        return text + (". We've improved our level." if d.round else ". Let me know if that works.")
     return "Thanks, one moment please."
 
 

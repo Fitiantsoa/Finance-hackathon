@@ -4,7 +4,8 @@ Reason conventions agreed with engine/arbiter.py (the shared contract has no fla
   "SKEW:+0.4 ..."   trader axe in pips, positive = better price for the client (internal only)
   "CONFLICT: ..."   contradictory facts in an agent's memory -> SALES_DECIDES
   "VETO: ..."       with veto=True -> BLOCKED
-  "LEARNED: ..." / "SALES_PREF: ..."  informational
+  "LEARNED: ..."    informational
+Sales preferences are stored and re-applied by engine/conflicts.py (Person B).
 Credit exposure is checked by the arbiter (check 4), not here.
 """
 from __future__ import annotations
@@ -16,7 +17,6 @@ from shared.contracts import RFQ, Constraint
 from . import store
 from .screen import INFO_LEAK_ATTEMPT, PROMPT_INJECTION, screen
 
-TIGHT_WORDS = r"\b(tight|usual|as usual|same (tight )?price|like last time)\b"
 
 
 # ------------------------------------------------------------------ risk
@@ -77,8 +77,6 @@ def relationship_agent(rfq: RFQ) -> Constraint:
     dated = _tier_from_notes(client.get("notes", []))
     tier = dated[-1][1] if dated else int(client.get("tier", 3))       # newest dated note wins
     superseded = [d for d in dated[:-1] if d[1] != tier]
-    if superseded:
-        reasons.append("ignored superseded notes: " + ", ".join(f"tier {t} ({d})" for d, t, _ in superseded))
 
     grid = mem["margin_by_tier"][str(tier)]
     floor, target = grid["floor"], grid["target"]
@@ -90,22 +88,14 @@ def relationship_agent(rfq: RFQ) -> Constraint:
         target = round(max(floor, target + adj), 2)
         reasons.insert(0, f"LEARNED: {adj:+g} pip from past outcomes -> target {target:g}")
 
-    # Data conflict: client expects the old (superseded) tight terms
-    old_tight = [d for d in superseded if d[1] < tier and re.search(r"tight|strategic", d[2], re.I)]
-    if old_tight and re.search(TIGHT_WORDS, rfq.raw_text, re.I):
-        pref = store.load("sales_preferences").get(rfq.client, {}).get("old_terms_vs_current")
-        old = mem["margin_by_tier"][str(old_tight[-1][1])]
-        if pref in ("honor_old_terms", "relationship_first"):
-            floor = max(mem["hard_min_pips"], old["floor"])
-            target = old["target"]
-            reasons.insert(0, f"SALES_PREF: sales chose to honor old terms -> target {target:g}, floor {floor:g}")
-        elif pref in ("current_terms", "revenue_first"):
-            reasons.insert(0, "SALES_PREF: sales chose current terms: standard margins")
-        else:
-            reasons.insert(0, f"CONFLICT: client expects tight pricing from a superseded note "
-                              f"({old_tight[-1][0]}, tier {old_tight[-1][1]}) but the current note says tier {tier}: "
-                              f"sales must decide (conflict='old_terms_vs_current')")
-            return Constraint(agent="relationship", floor=floor, target=old["target"], reason="; ".join(reasons))
+    # Data conflict: dated notes disagree on the tier. Format parsed by engine/conflicts.py:
+    #   "CONFLICT: tier tier1 (note 2025-03-10) vs tier3 (note 2026-11-20)"
+    # Sales then picks use_newer / use_older; the arbiter re-applies that choice next time.
+    if superseded:
+        old_d, old_t, _ = superseded[-1]
+        new_d, new_t, _ = dated[-1]
+        return Constraint(agent="relationship",
+                          reason=f"CONFLICT: tier tier{old_t} (note {old_d}) vs tier{new_t} (note {new_d})")
 
     return Constraint(agent="relationship", floor=floor, target=target, reason="; ".join(reasons))
 

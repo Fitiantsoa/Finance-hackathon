@@ -12,19 +12,19 @@ python -m pytest tests/test_agents.py -q              # no Ollama / Cognee neede
 
 | Call | Notes |
 |---|---|
-| `parse_rfq(text, client=...)` | pass the client from the chat channel; missing fields default to EURUSD / buy / 0 / SPOT |
+| `parse_rfq(text)` | raises `ValueError` if no pair or no amount (API answers NEED_DETAILS) |
 | `get_constraints(rfq)` | 3 constraints: trader, relationship, risk; also written to the deal room |
-| `write_reply(rfq, decision)` | client-safe text; refuses info-leak / injection messages itself |
+| `write_reply(rfq, decision)` | client-safe text; follows the public hints in `decision.reasons` (best_price, clarify, checking, price_refreshed, feedback_request, feedback_thanks); refuses info-leak / injection itself |
 | `record_outcome(outcome)` | lost -> target -0.1 next time (bounded -0.4..+0.3, never below floor) |
-| `record_sales_decision(client, "old_terms_vs_current", "honor_old_terms" \| "current_terms")` | same conflict then resolves automatically |
+| `record_sales_decision(client, conflict_type, choice)` | noted in the relationship agent's memory; preferences are re-applied by `engine/conflicts.py` |
 | extras: `screen_message(text)`, `parse_counter(text)`, `reset_state()`, `deal_room(rfq_id)` | `parse_counter` -> `{"intent": accept\|reject\|counter\|other, "counter_pips", "flags"}` |
 
 Reason conventions used by `engine/arbiter.py` (tested end to end in `tests/test_agents.py`):
 - `SKEW:+0.4 ...` trader axe (internal only) -> arbiter applies the skew
-- `CONFLICT: ...` relationship data contradicts itself -> `SALES_DECIDES`; conflict name `old_terms_vs_current`
+- `CONFLICT: tier tier1 (note 2025-03-10) vs tier3 (note 2026-11-20)` dated notes disagree -> `SALES_DECIDES` (format parsed by `engine/conflicts.FACTS_RE`)
 - `VETO: ...` with `veto=True` -> `BLOCKED` (info-leak, prompt injection, restricted pair, alert, unknown client)
 - credit exposure is the arbiter's check 4, not the risk agent's
-- `LEARNED: ...`, `SALES_PREF: ...` are informational
+- `LEARNED: ...` is informational
 
 ## Settings (.env)
 
