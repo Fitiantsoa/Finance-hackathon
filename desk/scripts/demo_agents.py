@@ -76,3 +76,5 @@ if __name__ == "__main__":
                            client_feedback=SCEN["6_learning"]["loss_feedback"]))
     print("\nLEARNED: lost deal recorded -> same request again")
     run("6_learning")
+    from agents.store import flush
+    flush()   # wait for background Cognee syncs before exiting

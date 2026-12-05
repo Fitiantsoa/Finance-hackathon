@@ -23,6 +23,7 @@ HERE = Path(__file__).resolve().parent
 PRIVATE_DIR = HERE / "private"
 STATE_DIR = HERE / "state"
 _lock = threading.Lock()
+_pending: list[threading.Thread] = []   # background Cognee syncs (see flush)
 
 
 def now() -> str:
@@ -108,4 +109,13 @@ def note(dataset: str, text: str, session_id: str | None = None, improve: bool =
         except Exception as exc:  # never break the desk because of memory sync
             log.warning("Cognee sync failed for %s: %s", dataset, exc)
 
-    threading.Thread(target=_run, daemon=True).start()
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    _pending.append(t)
+
+
+def flush(timeout: float = 30.0) -> None:
+    """Wait for background Cognee syncs (call at the end of short scripts)."""
+    for t in list(_pending):
+        t.join(timeout)
+    _pending.clear()
