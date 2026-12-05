@@ -1,12 +1,11 @@
 """The three private agents. Each opens only its own memory and returns a Constraint.
 
-Machine-readable tags start the `reason` (the shared contract has no flags field):
-  [VETO] ...           risk or trader refuses (also has veto=True)
-  [CONFLICT] ...       relationship data contradicts itself: floor > target on purpose,
-                       so the arbiter sees an empty range -> SALES_DECIDES
-  [AXE] ...            trader can go below the normal floor privately
-  [LEARNED] ...        target adjusted from past outcomes
-  [SALES_PREF] ...     conflict resolved automatically from a past sales decision
+Reason conventions agreed with engine/arbiter.py (the shared contract has no flags field):
+  "SKEW:+0.4 ..."   trader axe in pips, positive = better price for the client (internal only)
+  "CONFLICT: ..."   contradictory facts in an agent's memory -> SALES_DECIDES
+  "VETO: ..."       with veto=True -> BLOCKED
+  "LEARNED: ..." / "SALES_PREF: ..."  informational
+Credit exposure is checked by the arbiter (check 4), not here.
 """
 from __future__ import annotations
 
@@ -37,18 +36,12 @@ def risk_agent(rfq: RFQ) -> Constraint:
         vetoes.append("open compliance alert on this client")
 
     if client is None:
-        vetoes.append("unknown client: no credit line")
-        remaining_m = 0.0
-    else:
-        remaining_m = (client["credit_limit_usd"] - client["credit_used_usd"]) / 1e6
-        usd_m = rfq.notional * mem["base_ccy_to_usd"].get(rfq.pair[:3], 1.0)
-        if usd_m > remaining_m:
-            vetoes.append(f"credit exceeded: request ~{usd_m:.0f}m USD, OK up to {remaining_m:.0f}m USD")
+        vetoes.append("unknown client")
 
     if vetoes:
-        return Constraint(agent="risk", veto=True, reason="[VETO] " + "; ".join(vetoes))
-    auto = mem["auto_quote_limit_m"].get(rfq.client, 0)
-    return Constraint(agent="risk", reason=f"OK up to {remaining_m:.0f}m USD; auto-quote up to {auto:g}m")
+        return Constraint(agent="risk", veto=True, reason="VETO: " + "; ".join(vetoes))
+    left = float(client.get("credit_limit", 0)) - float(client.get("credit_used", 0))
+    return Constraint(agent="risk", reason=f"no alerts; {left:g}m credit exposure left (arbiter checks exposure)")
 
 
 # ------------------------------------------------------------------ trader
@@ -57,8 +50,8 @@ def trader_agent(rfq: RFQ) -> Constraint:
     axe = mem["axes"].get(rfq.pair)
     bank_side = "sell" if rfq.side == "buy" else "buy"
     if axe and axe["bank_wants_to"] == bank_side and rfq.notional <= axe["max_size_m"]:
-        return Constraint(agent="trader", floor=axe["min_margin_with_axe_pips"],
-                          reason=f"[AXE] axe matches client side: can improve by {axe['improve_pips']} pip")
+        return Constraint(agent="trader",
+                          reason=f"SKEW:+{axe['improve_pips']} axe matches client side (internal)")
     return Constraint(agent="trader", reason="no axe on this side: standard pricing")
 
 
@@ -82,7 +75,7 @@ def relationship_agent(rfq: RFQ) -> Constraint:
 
     reasons: list[str] = []
     dated = _tier_from_notes(client.get("notes", []))
-    tier = dated[-1][1] if dated else client["tier"]       # newest dated note wins
+    tier = dated[-1][1] if dated else int(client.get("tier", 3))       # newest dated note wins
     superseded = [d for d in dated[:-1] if d[1] != tier]
     if superseded:
         reasons.append("ignored superseded notes: " + ", ".join(f"tier {t} ({d})" for d, t, _ in superseded))
@@ -95,7 +88,7 @@ def relationship_agent(rfq: RFQ) -> Constraint:
     adj = store.load("learning").get(rfq.client, {}).get("margin_adjust_pips", 0.0)
     if adj:
         target = round(max(floor, target + adj), 2)
-        reasons.insert(0, f"[LEARNED] {adj:+g} pip from past outcomes -> target {target:g}")
+        reasons.insert(0, f"LEARNED: {adj:+g} pip from past outcomes -> target {target:g}")
 
     # Data conflict: client expects the old (superseded) tight terms
     old_tight = [d for d in superseded if d[1] < tier and re.search(r"tight|strategic", d[2], re.I)]
@@ -105,11 +98,11 @@ def relationship_agent(rfq: RFQ) -> Constraint:
         if pref in ("honor_old_terms", "relationship_first"):
             floor = max(mem["hard_min_pips"], old["floor"])
             target = old["target"]
-            reasons.insert(0, f"[SALES_PREF] sales chose to honor old terms -> target {target:g}, floor {floor:g}")
+            reasons.insert(0, f"SALES_PREF: sales chose to honor old terms -> target {target:g}, floor {floor:g}")
         elif pref in ("current_terms", "revenue_first"):
-            reasons.insert(0, "[SALES_PREF] sales chose current terms: standard margins")
+            reasons.insert(0, "SALES_PREF: sales chose current terms: standard margins")
         else:
-            reasons.insert(0, f"[CONFLICT] client expects tight pricing from a superseded note "
+            reasons.insert(0, f"CONFLICT: client expects tight pricing from a superseded note "
                               f"({old_tight[-1][0]}, tier {old_tight[-1][1]}) but the current note says tier {tier}: "
                               f"sales must decide (conflict='old_terms_vs_current')")
             return Constraint(agent="relationship", floor=floor, target=old["target"], reason="; ".join(reasons))

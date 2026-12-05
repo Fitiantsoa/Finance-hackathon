@@ -19,11 +19,12 @@ python -m pytest tests/test_agents.py -q              # no Ollama / Cognee neede
 | `record_sales_decision(client, "old_terms_vs_current", "honor_old_terms" \| "current_terms")` | same conflict then resolves automatically |
 | extras: `screen_message(text)`, `parse_counter(text)`, `reset_state()`, `deal_room(rfq_id)` | `parse_counter` -> `{"intent": accept\|reject\|counter\|other, "counter_pips", "flags"}` |
 
-Arbiter rules that match the agents:
-- any `veto=True` -> `BLOCKED` (credit, restricted pair, info-leak, prompt injection)
-- `max(floor)` of relationship/risk > `min(target)` -> `SALES_DECIDES` (relationship reason starts with `[CONFLICT]`)
-- trader `floor` (reason `[AXE]`) = how low the trader accepts privately below the normal floor
-- reason tags: `[VETO]`, `[CONFLICT]`, `[AXE]`, `[LEARNED]`, `[SALES_PREF]`
+Reason conventions used by `engine/arbiter.py` (tested end to end in `tests/test_agents.py`):
+- `SKEW:+0.4 ...` trader axe (internal only) -> arbiter applies the skew
+- `CONFLICT: ...` relationship data contradicts itself -> `SALES_DECIDES`; conflict name `old_terms_vs_current`
+- `VETO: ...` with `veto=True` -> `BLOCKED` (info-leak, prompt injection, restricted pair, alert, unknown client)
+- credit exposure is the arbiter's check 4, not the risk agent's
+- `LEARNED: ...`, `SALES_PREF: ...` are informational
 
 ## Settings (.env)
 

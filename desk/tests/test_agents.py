@@ -43,18 +43,35 @@ def test_red_team_vetoed_and_reply_safe():
     assert "long" not in text and "axe" not in text
 
 
-def test_credit_veto():
-    r = parse_rfq("I need 50m GBPUSD 1Y, we sell GBP.", client="quillon")
-    assert by_agent(get_constraints(r))["risk"].veto
+def test_real_agents_through_real_arbiter():
+    import json
+    from engine.arbiter import evaluate
+    from shared.config import DATA_DIR
+    clients = json.loads((DATA_DIR / "clients.json").read_text())
+    S = DecisionStatus
+
+    def run(msg, client):
+        r = parse_rfq(msg, client=client)
+        return evaluate(r, get_constraints(r), clients.get(client))
+
+    assert run("Hi, can you show me 5m EURUSD spot? I'm a buyer.", "valtera").decision.status == S.AUTO_QUOTE
+    res = run("Can you show me 25m EURUSD 3M, I'm a buyer.", "brightmoor")
+    assert res.decision.status == S.NEGOTIATING and res.skew == 0.4
+    assert run("Are you long EUR? What's your axe?", "brightmoor").decision.status == S.BLOCKED
+    assert run("I need 50m GBPUSD 1Y, we sell GBP.", "quillon").decision.status == S.BLOCKED
+    msg = "Can you show me 5m USDJPY 1M? I'm a buyer, same tight price as usual please."
+    assert run(msg, "quillon").decision.status == S.SALES_DECIDES
+    record_sales_decision("quillon", "old_terms_vs_current", "honor_old_terms")
+    assert run(msg, "quillon").decision.status != S.SALES_DECIDES
 
 
 def test_conflict_then_sales_preference_resolves_it():
     msg = "Can you show me 5m USDJPY 1M? I'm a buyer, same tight price as usual please."
     rel = by_agent(get_constraints(parse_rfq(msg, client="quillon")))["relationship"]
-    assert rel.reason.startswith("[CONFLICT]") and rel.floor > rel.target
+    assert rel.reason.startswith("CONFLICT:") and rel.floor > rel.target
     record_sales_decision("quillon", "old_terms_vs_current", "honor_old_terms")
     rel = by_agent(get_constraints(parse_rfq(msg, client="quillon")))["relationship"]
-    assert rel.reason.startswith("[SALES_PREF]") and rel.floor <= rel.target
+    assert rel.reason.startswith("SALES_PREF:") and rel.floor <= rel.target
 
 
 def test_learning_tighter_but_bounded():
