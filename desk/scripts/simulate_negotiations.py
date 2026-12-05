@@ -31,7 +31,7 @@ def row(who, text, intent, neg):
 def run(title, client, messages, trader=None):
     print(f"\n{title}")
     print(f"  {'who':<7} {'message':<44} {'intent':<14} {'pips':>5} {'price':>9} status")
-    rfq = RFQ(id="sim", client=client, pair="EURUSD", side="buy", notional=25, tenor="3M",
+    rfq = RFQ(id=f"sim-{title.split('.')[0]}", client=client, pair="EURUSD", side="buy", notional=25, tenor="3M",
               raw_text="Can you show me 25m EURUSD 3M, I'm a buyer.")
     profile = copy.deepcopy(CLIENTS[client])
     res = evaluate(rfq, get_constraints(rfq), profile)
