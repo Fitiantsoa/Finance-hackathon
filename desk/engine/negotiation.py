@@ -5,7 +5,7 @@ from shared.contracts import RFQ, Decision
 
 
 def handle_message(text: str, client: str) -> dict:
-    # TODO(Person B): parse_rfq -> get_constraints -> arbiter.decide -> write_reply -> audit.
+    # TODO(Person B): parse_rfq -> get_constraints -> arbiter.evaluate -> write_reply -> audit.
     # Import agents only through `from agents import ...` (fake or real picked there).
     raise NotImplementedError("TODO(Person B): handle_message")
 

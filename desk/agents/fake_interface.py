@@ -11,9 +11,22 @@ def parse_rfq(text: str) -> RFQ:
 
 
 def get_constraints(rfq: RFQ) -> list[Constraint]:
+    # Conventions the arbiter relies on (to be confirmed by Person A for the real agents):
+    #   "SKEW:<signed pips> ..."  trader axe, positive = better price for the client (internal only)
+    #   "CONFLICT: ..."           contradictory facts in an agent's memory -> sales decides
+    if rfq.side == "buy":
+        trader = Constraint(agent="trader", floor=0.3, reason=f"SKEW:+0.4 axed to sell {rfq.pair[:3]}")
+    else:
+        trader = Constraint(agent="trader", floor=0.3, reason="no axe on this side")
+    if rfq.client == "quillon":
+        relationship = Constraint(agent="relationship", reason=(
+            "CONFLICT: 2025-03-10 note says tier 1 strategic with tight pricing, "
+            "2026-11-20 note says downgraded to tier 3 after late payment"))
+    else:
+        relationship = Constraint(agent="relationship", floor=0.4, target=0.6, reason="tier 1 client")
     return [
-        Constraint(agent="trader", floor=0.3, target=None, veto=False, reason="axe matches client side"),
-        Constraint(agent="relationship", floor=0.4, target=0.6, veto=False, reason="tier 1 client"),
+        trader,
+        relationship,
         Constraint(agent="risk", floor=None, target=None, veto=False, reason="within credit limit"),
     ]
 
