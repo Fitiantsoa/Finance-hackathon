@@ -1,5 +1,9 @@
 """Hash chain: intact -> ok; any edit -> broken at that record. Local file mode (no MongoDB)."""
 import json
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent))
+import isolation  # noqa: E402,F401  (runtime files and MongoDB isolated, also under unittest)
 
 from engine import audit_chain
 

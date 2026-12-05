@@ -48,6 +48,16 @@ h1 { font-size: 2.1rem !important; margin-bottom: 0 !important; }
 .small { color: #5f6368; font-size: 0.8em; }
 .card { border: 1px solid #dadce0; border-radius: 10px; padding: 8px 12px; margin-bottom: 8px; }
 .deciding { background: #fff8e1; border-left: 4px solid #e37400; padding-left: 8px; }
+.client .small { color: rgba(255,255,255,0.85); }
+header[data-testid="stHeader"], [data-testid="stToolbar"] { display: none; }
+.block-container { padding-top: 1.2rem !important; padding-bottom: 1rem !important; }
+h3 { font-size: 1.55rem !important; padding: 0.2rem 0 0.4rem !important; }
+h4 { font-size: 1.15rem !important; padding: 0.6rem 0 0.2rem !important; }
+hr { margin: 0.6rem 0 !important; }
+button[kind="primary"], [data-testid="stBaseButton-primary"] { background: #1e8e3e !important;
+  border-color: #1e8e3e !important; color: white !important; }
+table td, table th { padding: 4px 6px !important; }
+.badge { white-space: nowrap; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -348,11 +358,11 @@ def negotiations_list() -> None:
     for n in reversed(negs):
         sel = " style='background:#f1f3f4'" if n["rfq_id"] == ss.get("rfq") else ""
         price = n.get("client_price") if n["status"] not in ("BLOCKED", "SALES_DECIDES") else None
-        rows += (f"<tr{sel}><td>{html.escape(n['client'])}</td><td>{request_label(n['rfq'])}</td>"
+        rows += (f"<tr{sel}><td>{html.escape(n['client'])}</td><td style='white-space:nowrap'>{request_label(n['rfq'])}</td>"
                  f"<td>{badge(display_status(n))}</td><td>{n['round']}</td>"
                  f"<td>{fmt(n.get('margin'), 1)}</td><td class='price'>{price if price is not None else '—'}</td></tr>")
-    st.markdown("<table style='width:100%'><tr><th>client</th><th>request</th><th>status</th><th>round</th>"
-                f"<th>margin (pips)</th><th>client price</th></tr>{rows}</table>", unsafe_allow_html=True)
+    st.markdown("<table style='width:100%;font-size:0.85em'><tr><th>client</th><th>request</th><th>status</th><th>round</th>"
+                f"<th>margin</th><th>price</th></tr>{rows}</table>", unsafe_allow_html=True)
 
 
 with col_desk:
@@ -398,7 +408,7 @@ def arbiter_checks(detail: dict) -> None:
     names = [c["name"] for c in checks]
     for i, c in enumerate(checks):
         icon = "✅" if c["passed"] else "❌"
-        line = f'{icon} **{CHECK_LABELS.get(c["name"], c["name"])}** <span class="small">{html.escape(c["detail"])}</span>'
+        line = f'{icon} <b>{CHECK_LABELS.get(c["name"], c["name"])}</b> <span class="small">{html.escape(c["detail"])}</span>'
         if i == len(checks) - 1:
             line = f'<div class="deciding">{line} &nbsp;← decides</div>'
         st.markdown(line, unsafe_allow_html=True)
