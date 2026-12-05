@@ -19,9 +19,9 @@ def get_constraints(rfq: RFQ) -> list[Constraint]:
     else:
         trader = Constraint(agent="trader", floor=0.3, reason="no axe on this side")
     if rfq.client == "quillon":
-        relationship = Constraint(agent="relationship", reason=(
-            "CONFLICT: 2025-03-10 note says tier 1 strategic with tight pricing, "
-            "2026-11-20 note says downgraded to tier 3 after late payment"))
+        # Format: "CONFLICT: <subject> <fact> (note <date>) vs <fact> (note <date>)"
+        relationship = Constraint(agent="relationship",
+                                  reason="CONFLICT: tier tier1 (note 2025-03-10) vs tier3 (note 2026-11-20)")
     else:
         relationship = Constraint(agent="relationship", floor=0.4, target=0.6, reason="tier 1 client")
     return [
