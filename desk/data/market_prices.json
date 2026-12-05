@@ -1,9 +1,9 @@
 {
   "as_of": "2026-12-05T10:00:00Z",
-  "note": "Mocked FX mids, not real market data.",
+  "note": "Mocked FX data, not real market data. forward_points are in pips: forward_mid = spot_mid + forward_points * pip (pip = 0.01 for JPY pairs, else 0.0001).",
   "pairs": {
-    "EURUSD": {"SPOT": 1.08500, "1W": 1.08521, "1M": 1.08590, "3M": 1.08775, "1Y": 1.09550},
-    "GBPUSD": {"SPOT": 1.27000, "1W": 1.27015, "1M": 1.27062, "3M": 1.27188, "1Y": 1.27720},
-    "USDJPY": {"SPOT": 151.200, "1W": 151.110, "1M": 150.820, "3M": 150.050, "1Y": 146.900}
+    "EURUSD": {"spot_mid": 1.08500, "forward_points": {"1W": 2, "1M": 8, "3M": 25, "1Y": 95}},
+    "GBPUSD": {"spot_mid": 1.27000, "forward_points": {"1W": 1.5, "1M": 6, "3M": 19, "1Y": 72}},
+    "USDJPY": {"spot_mid": 151.200, "forward_points": {"1W": -10, "1M": -40, "3M": -120, "1Y": -430}}
   }
 }
