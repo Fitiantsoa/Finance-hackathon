@@ -21,6 +21,7 @@ import re
 
 from pydantic import BaseModel, Field
 
+from engine import audit
 from engine import conflicts as conflict_store
 from engine.conflicts import PENDING_RISK_REVIEW, Conflict
 from engine.pricing import PriceBreakdown, build_price, load_market
@@ -140,6 +141,33 @@ def _fmt(x: float | None) -> str:
 
 def evaluate(rfq: RFQ, constraints: list[Constraint], client_profile: dict | None,
              vol_regime: str = "normal") -> ArbiterResult:
+    audit.log_event("constraints", rfq.id, "system", {"constraints": constraints},
+                    f"{len(constraints)} agent constraints received", client=rfq.client)
+    result = _evaluate(rfq, constraints, client_profile, vol_regime)
+    _audit_result(rfq, result)
+    return result
+
+
+def _audit_result(rfq: RFQ, result: ArbiterResult) -> None:
+    """checks, conflict, preference_applied, decision (internal data: audit trail only)."""
+    log = lambda kind, payload, summary: audit.log_event(kind, rfq.id, "system", payload, summary,  # noqa: E731
+                                                         client=rfq.client)
+    log("checks", {"checks": result.checks},
+        "Checks: " + ", ".join(f"{c.name} {'ok' if c.passed else 'X'}" for c in result.checks))
+    if result.conflict is not None:
+        c = result.conflict
+        log("conflict", c, f"Conflict {c.conflict_type} ({c.kind}): {c.status}")
+        if c.status == "auto_resolved":
+            applied = next((r for r in result.decision.reasons if r.startswith("Applied sales preference")), "")
+            log("preference_applied", {"conflict_type": c.conflict_type, "reason": applied}, applied)
+    rng = f", range {result.floor:g}-{result.target:g} pips" if result.floor is not None and result.target is not None else ""
+    log("decision", {"decision": result.decision, "floor": result.floor, "target": result.target,
+                     "skew": result.skew, "exposure": result.exposure, "breakdown": result.breakdown},
+        f"Arbiter: {result.decision.status.value}{rng}")
+
+
+def _evaluate(rfq: RFQ, constraints: list[Constraint], client_profile: dict | None,
+              vol_regime: str = "normal") -> ArbiterResult:
     checks: list[Check] = []
     result = ArbiterResult(decision=Decision(rfq_id=rfq.id, status=DecisionStatus.BLOCKED), vol_regime=vol_regime)
 
@@ -320,4 +348,5 @@ def continue_with_range(rfq: RFQ, prior: ArbiterResult, floor: float, target: fl
                            conflict=prior.conflict, vol_regime=prior.vol_regime)
     _price_and_route(rfq, None, client_profile, prior.vol_regime, floor, target, result, checks,
                      [f"Sales decided range {floor:g} to {target:g} pips"])
+    _audit_result(rfq, result)
     return result

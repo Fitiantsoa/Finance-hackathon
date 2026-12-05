@@ -11,13 +11,14 @@ offer, then LOST on refusal). WON and LOST are final. History is kept in memory 
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from decimal import ROUND_CEILING, Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field, SkipValidation
 
 from agents import record_outcome, write_reply
+from engine import audit
 from engine.arbiter import ArbiterResult, credit_exposure
 from engine.pricing import (VOL_FACTORS, PriceBreakdown, build_price, client_view, is_expired,
                             pip_size)
@@ -179,12 +180,13 @@ class Negotiation(BaseModel):
     last_reply: str = ""
 
 
-# Per-client day of the last feedback request (in memory; step 6 can persist it).
-_feedback_requested_on: dict[str, date] = {}
-
-
 def reset_memory() -> None:
-    _feedback_requested_on.clear()
+    """Forget the "feedback requested today" flags (stored by engine.audit)."""
+    audit.clear_feedback_requests()
+
+
+def _audit(neg: "Negotiation", kind: str, actor: str, payload: dict, summary: str) -> None:
+    audit.log_event(kind, neg.rfq.id, actor, payload, summary, client=neg.rfq.client)
 
 
 # --- Helpers --------------------------------------------------------------------------
@@ -248,6 +250,11 @@ def _reply(neg: Negotiation, now: datetime, hints: list[str] | None = None, with
     neg.last_bank_at = now
     _log(neg, "bank", now, text=text, intent=",".join(decision.reasons) or None,
          margin=neg.current_margin if with_price else None, price=price)
+    if price is not None and status in (DecisionStatus.AUTO_QUOTE, DecisionStatus.NEGOTIATING):
+        _audit(neg, "offer", "system",
+               {"margin": neg.current_margin, "client_price": price, "round": neg.round, "status": status.value,
+                "hints": decision.reasons, "valid_until": neg.breakdown.valid_until, "text": text},
+               f"Offer round {neg.round}: {price} ({neg.current_margin:g} pip margin)")
     return text
 
 
@@ -262,14 +269,18 @@ def _close(neg: Negotiation, won: bool, now: datetime, reason: str | None = None
         neg.lost_reason = reason
         _log(neg, "system", now, text=f"lost: {reason}", intent="lost")
         today = now.date()
-        if _feedback_requested_on.get(neg.rfq.client) != today:
-            _feedback_requested_on[neg.rfq.client] = today
+        if not audit.has_feedback_request(neg.rfq.client, today):
+            audit.mark_feedback_request(neg.rfq.client, today)
             neg.awaiting_feedback = True
             text = _reply(neg, now, [HINT_FEEDBACK_REQUEST], with_price=False)
         else:
             text = _reply(neg, now, with_price=False)
     neg.outcome = Outcome(rfq_id=neg.rfq.id, won=won, final_margin=neg.final_margin, rounds=neg.round)
     record_outcome(neg.outcome)
+    _audit(neg, "outcome", "system", {"outcome": neg.outcome, "lost_reason": reason,
+                                      "credit_used_after": neg.client_profile.get("credit_used")},
+           f"{'WON' if won else 'LOST'} at {neg.final_margin:g} pip after {neg.round} rounds"
+           + ("" if won else f" ({reason})"))
     return text
 
 
@@ -333,6 +344,9 @@ def on_client_message(neg: Negotiation, text: str, now: datetime | None = None) 
         _log(neg, "client", now, text=text, intent=f"feedback:{neg.feedback_category}", margin=neg.feedback_pips)
         neg.outcome = neg.outcome.model_copy(update={"client_feedback": text})
         record_outcome(neg.outcome)
+        _audit(neg, "feedback", "client", {"text": text, "category": neg.feedback_category,
+                                           "pips": neg.feedback_pips},
+               f"Feedback: {neg.feedback_category}" + (f", {neg.feedback_pips:g} pips" if neg.feedback_pips else ""))
         return neg, _reply(neg, now, [HINT_FEEDBACK_THANKS], with_price=False)
 
     if neg.status in ("WON", "LOST"):
@@ -365,10 +379,15 @@ def on_client_message(neg: Negotiation, text: str, now: datetime | None = None) 
         ask = max(ask, 0.0)   # the sales margin never goes negative
     _log(neg, "client", now, text=text, intent=d.intent, margin=ask,
          price=d.value if d.intent == "COUNTER_PRICE" else None)
+    _audit(neg, "client_reply", "client", {"text": text, "intent": d.intent, "value": d.value, "ask_margin": ask,
+                                           "quote_refreshed": refreshed},
+           f"Client: {d.intent}" + (f" (asks {ask:g} pip)" if ask is not None else ""))
     hints_refresh = [HINT_REFRESHED] if refreshed else []
 
     if d.intent == "SUSPICIOUS":
         _log(neg, "system", now, text=text, intent="guardrail_suspect")
+        _audit(neg, "guardrail", "system", {"text": text, "event": "guardrail_suspect"},
+               "Suspicious client message: price unchanged")
         return neg, _reply(neg, now, hints_refresh)
     if d.intent in ("TRADED_AWAY", "REJECT"):
         return neg, _close(neg, False, now, "traded away" if d.intent == "TRADED_AWAY" else "client rejected")
@@ -402,11 +421,15 @@ def on_client_message(neg: Negotiation, text: str, now: datetime | None = None) 
     return neg, _reply(neg, now, [HINT_CHECKING], with_price=False)
 
 
-def trader_decision(neg: Negotiation, approved: bool, now: datetime | None = None) -> tuple[Negotiation, str]:
+def trader_decision(neg: Negotiation, approved: bool, now: datetime | None = None,
+                    decided_by: str = "desk") -> tuple[Negotiation, str]:
     """Approved -> WON at the client's ask. Rejected -> our last offer, sent as final."""
     now = _now(now)
     if neg.status != "TRADER_APPROVAL":
         raise ValueError(f"no trader approval pending (status {neg.status})")
+    _audit(neg, "trader_action", f"trader:{decided_by}",
+           {"approved": approved, "client_ask": neg.client_ask, "floor": neg.floor, "summary": neg.trader_summary},
+           f"Trader {'approved' if approved else 'rejected'} {neg.client_ask:g} pip (floor {neg.floor:g})")
     _log(neg, "trader", now, text="approved" if approved else "rejected",
          intent="trader_approved" if approved else "trader_rejected", margin=neg.client_ask)
     neg.status = "OFFERED"

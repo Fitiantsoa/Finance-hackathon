@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel, Field
 
 from agents import record_sales_decision
+from engine import audit
 from engine.pricing import MARGIN_RANGE_BY_TIER
 from shared.config import DATA_DIR
 from shared.contracts import RFQ, Constraint
@@ -237,6 +238,10 @@ def resolve(conflict: Conflict, choice: str, decided_by: str, floor: float | Non
     prefs = [p for p in _load() if not _matches(p, conflict.client, conflict.conflict_type)]
     _save(prefs + [pref])
     record_sales_decision(conflict.client, conflict.conflict_type, choice)
+    audit.log_event("sales_action", conflict.rfq_id, f"sales:{decided_by}",
+                    {"action": "resolve", "conflict": conflict, "choice": choice, "range": rng, "preference": pref},
+                    f"Sales resolved {conflict.conflict_type} with '{choice}': range {rng[0]:g}-{rng[1]:g} pips",
+                    client=conflict.client)
     return rng
 
 
@@ -285,6 +290,10 @@ def revoke_preference(client: str, conflict_type: str, by: str, now: datetime | 
             p.revoked, p.revoked_by, p.revoked_at = True, by, _now(now)
             changed = True
     _save(prefs)
+    if changed:
+        audit.log_event("sales_action", None, f"sales:{by}",
+                        {"action": "revoke", "client": client, "conflict_type": conflict_type},
+                        f"Sales revoked the preference for {conflict_type}", client=client)
     return changed
 
 

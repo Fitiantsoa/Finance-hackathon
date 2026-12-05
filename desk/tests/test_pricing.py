@@ -4,7 +4,8 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import isolation  # noqa: E402,F401  (must come before engine/ imports)
 
 from engine.pricing import (  # noqa: E402
     INTERNAL_FIELDS, QUOTE_VALIDITY_SECONDS, build_price, client_view, is_expired,
