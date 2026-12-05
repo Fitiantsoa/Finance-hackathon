@@ -1,6 +1,7 @@
 """Run from desk/:  python -m unittest discover tests -v"""
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -8,12 +9,25 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from agents import fake_interface  # noqa: E402
-from engine import arbiter  # noqa: E402
+from engine import arbiter, conflicts  # noqa: E402
 from engine.arbiter import credit_exposure, evaluate, parse_skew  # noqa: E402
 from shared.config import DATA_DIR  # noqa: E402
 from shared.contracts import RFQ, Constraint, DecisionStatus as S  # noqa: E402
 
 BIG_CREDIT = {"credit_limit": 1000.0, "credit_used": 0.0}
+
+
+def setUpModule():
+    # Never read or write the real data/sales_preferences.json from tests.
+    global _tmp, _patch
+    _tmp = tempfile.TemporaryDirectory()
+    _patch = mock.patch.object(conflicts, "PREFERENCES_PATH", Path(_tmp.name) / "prefs.json")
+    _patch.start()
+
+
+def tearDownModule():
+    _patch.stop()
+    _tmp.cleanup()
 
 
 def profile(tier=2, status="active", **kw):
@@ -97,9 +111,8 @@ class Conflict(unittest.TestCase):
 class Disagreement(unittest.TestCase):
     def test_empty_range(self):
         cs = [C("relationship", target=0.4, reason="wants to win the client"), C("revenue", floor=0.6, reason="desk budget")]
-        with mock.patch.object(arbiter, "stored_sales_preference", return_value=None) as hook:
-            r = evaluate(rfq(), cs, profile())
-        hook.assert_called_once_with("testco", "revenue_vs_relationship")
+        r = evaluate(rfq(), cs, profile())
+        self.assertEqual(r.conflict.conflict_type, "margin:relationship_vs_revenue")
         self.assertEqual(r.decision.status, S.SALES_DECIDES)
         text = " ".join(r.decision.reasons)
         self.assertIn("revenue floor 0.6", text)

@@ -5,3 +5,6 @@ __pycache__/
 venv/
 .DS_Store
 .streamlit/secrets.toml
+
+# runtime state (sales preferences learned during demos)
+data/sales_preferences.json
