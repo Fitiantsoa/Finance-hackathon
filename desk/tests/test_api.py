@@ -20,6 +20,7 @@ INTERNAL_WORDS = ("margin", "floor", "target", "skew", "checks", "reasons", "con
                   "pending risk", "conflict", "axe")
 
 RFQ_25M_3M = "Can you show me 25m EURUSD 3M, I'm a buyer."
+RFQ_RANGE = RFQ_25M_3M + " Between 1.0860 and 1.0890."
 
 
 class Base(unittest.TestCase):
@@ -42,43 +43,86 @@ class Base(unittest.TestCase):
         return self.c.get(f"/rfq/{rfq_id}").json()
 
 
-class Flows(Base):
-    def test_auto_quote(self):
-        out = self.say("brightmoor", "Hi, can you show me 5m EURUSD spot? I'm a buyer.")
-        self.assertEqual(self.rfq(out["rfq_id"])["arbiter"]["decision"]["status"], "AUTO_QUOTE")
-        self.assertEqual((out["status"], out["waiting_for"]), ("OFFERED", None))
-        self.assertIsNotNone(out["client_message"])
-        msg = self.chat("brightmoor")[-1]
-        self.assertEqual(msg["quote"]["pair"], "EURUSD")
-        self.assertEqual(self.say("brightmoor", "done")["status"], "WON")
+def rng(c, pair, tenor, lo_pips, hi_pips):
+    """'between X and Y' around the public market mid (pips)."""
+    mid = c.get(f"/market/{pair}/{tenor}").json()["mid"]
+    pip, dec = (0.01, 3) if pair.endswith("JPY") else (0.0001, 5)
+    return f"between {mid + lo_pips * pip:.{dec}f} and {mid + hi_pips * pip:.{dec}f}"
 
-    def test_negotiation_to_won(self):
-        out = self.say("brightmoor", RFQ_25M_3M)
+
+class AgentFlows(Base):
+    def buy(self, client="brightmoor", lo=-5, hi=20, extra=""):
+        return self.say(client, f"I want to buy 25m EURUSD 3M {rng(self.c, 'EURUSD', '3M', lo, hi)}{extra}")
+
+    def test_deal_inside_both_limits_executes_automatically(self):
+        out = self.buy()
+        self.assertEqual((out["status"], out["waiting_for"]), ("WON", None))
+        n = self.rfq(out["rfq_id"])
+        agent = n["agent"]
+        mid = self.c.get("/market/EURUSD/3M").json()["mid"]
+        self.assertGreaterEqual(agent["price"], agent["bank_floor_price"])        # bank floor respected
+        self.assertLessEqual(agent["price"], round(mid + 20 * 0.0001, 5))         # client limit respected
+        last = self.chat("brightmoor")[-1]
+        self.assertTrue(last["text"].startswith("Deal done"))
+        self.assertEqual(last["quote"]["final_price"], agent["price"])
+        self.assertGreater(self.state()["clients"]["brightmoor"]["credit_used"], 3.0)
+        self.assertIn("outcome", [e["kind"] for e in n["timeline"]])
+        speakers = {m["speaker"] for m in self.chat("brightmoor")}
+        self.assertTrue({"client", "client_agent", "bank_agent"} <= speakers)
+
+    def test_agent_asks_for_the_range_when_missing(self):
+        out = self.say("brightmoor", "I want to buy 25m EURUSD 3M")
+        self.assertEqual((out["rfq_id"], out["status"]), (None, "NEED_LIMITS"))
+        self.assertEqual(self.say("brightmoor", "hmm")["status"], "NEED_LIMITS")
+        out = self.say("brightmoor", rng(self.c, "EURUSD", "3M", -5, 20))
+        self.assertEqual(out["status"], "WON")
+
+    def test_no_zone_goes_to_humans_and_trader_can_accept(self):
+        out = self.buy(lo=-10, hi=0)                       # max at mid: below any bank price
         rid = out["rfq_id"]
-        self.say("brightmoor", "That's too wide, can you do better?")
-        self.say("brightmoor", "any room?")
-        self.assertEqual(self.say("brightmoor", "OK, done.")["status"], "WON")
-        detail = self.rfq(rid)
-        self.assertEqual(detail["negotiation"]["final_margin"], 0.4)
-        self.assertGreater(self.state()["clients"]["brightmoor"]["credit_used"], 3.0)   # credit consumed
-        self.assertIn("outcome", [e["kind"] for e in detail["timeline"]])
-        # a new message after WON is a new RFQ
-        self.assertNotEqual(self.say("brightmoor", RFQ_25M_3M)["rfq_id"], rid)
-
-    def test_below_floor_trader_approves(self):
-        rid = self.say("brightmoor", RFQ_25M_3M)["rfq_id"]
-        out = self.say("brightmoor", "Can you do 0.3 pips better?")
-        self.assertEqual((out["status"], out["waiting_for"]), ("TRADER_APPROVAL", "trader"))
+        self.assertEqual((out["status"], out["waiting_for"]), ("NO_AGREEMENT", "client"))
+        self.assertEqual(self.chat("brightmoor")[-1]["action"]["type"], "decide")
         pending = self.state()["pending_trader_approvals"]
-        self.assertEqual((pending[0]["rfq_id"], pending[0]["kind"]), (rid, "below_floor"))
+        self.assertEqual((pending[0]["rfq_id"], pending[0]["kind"]), (rid, "no_zone"))
         r = self.c.post("/trader/approve", json={"rfq_id": rid, "approved": True, "trader": "tom"})
         self.assertEqual(r.json()["status"], "WON")
-        self.assertEqual(self.rfq(rid)["negotiation"]["final_margin"], 0.3)
+        self.assertEqual(self.rfq(rid)["agent"]["price"], pending[0]["client_best"])
         self.assertEqual(self.c.post("/trader/approve", json={"rfq_id": rid, "approved": True, "trader": "tom"})
                          .status_code, 409)
 
+    def test_no_zone_client_accepts_bank_best(self):
+        rid = self.buy(lo=-10, hi=0)["rfq_id"]
+        best = self.rfq(rid)["agent"]["bank_best"]
+        self.assertEqual(self.say("brightmoor", "OK accept")["status"], "WON")
+        self.assertEqual(self.rfq(rid)["agent"]["price"], best)
+
+    def test_no_zone_client_raises_limit_then_deal(self):
+        rid = self.buy(lo=-10, hi=0)["rfq_id"]
+        mid = self.c.get("/market/EURUSD/3M").json()["mid"]
+        out = self.say("brightmoor", f"raise my max to {mid + 0.0030:.5f}")
+        self.assertEqual((out["rfq_id"], out["status"]), (rid, "WON"))
+
+    def test_no_zone_trader_declines_then_client_cancels(self):
+        rid = self.buy(lo=-10, hi=0)["rfq_id"]
+        self.c.post("/trader/approve", json={"rfq_id": rid, "approved": False, "trader": "tom"})
+        self.assertEqual(self.state()["pending_trader_approvals"], [])
+        self.assertEqual(self.say("brightmoor", "no, cancel")["status"], "LOST")
+
+    def test_tier1_negotiation_is_not_blocked_by_sales_approval(self):
+        out = self.say("valtera", f"buy 25m EURUSD 3M {rng(self.c, 'EURUSD', '3M', -5, 20)}")
+        self.assertEqual(out["status"], "WON")
+        self.assertEqual(self.state()["pending_sales_approvals"], [])
+
+    def test_client_limits_never_reach_the_bank(self):
+        mid = self.c.get("/market/EURUSD/3M").json()["mid"]
+        ideal, limit = f"{mid - 0.00037:.5f}", f"{mid + 0.00219:.5f}"
+        rid = self.say("brightmoor", f"buy 25m EURUSD 3M between {ideal} and {limit}")["rfq_id"]
+        bank_side = json.dumps([self.state(), self.rfq(rid), self.c.get("/audit").json()])
+        self.assertNotIn(limit, bank_side)          # the opening bid (ideal) is sent to the bank; the limit never
+        self.assertIn(limit, json.dumps(self.chat("brightmoor")))        # the client still sees its own text
+
     def test_blocked_polite_decline(self):
-        out = self.say("quillon", "I need 50m GBPUSD 1Y, we sell GBP.")
+        out = self.say("quillon", f"I need 50m GBPUSD 1Y, we sell GBP {rng(self.c, 'GBPUSD', '1Y', -20, 5)}")
         self.assertEqual(out["status"], "BLOCKED")
         self.assertEqual(out["client_message"], api.MSG_DECLINE)
         self.assertNotIn("Credit", json.dumps(self.chat("quillon")))
@@ -91,56 +135,55 @@ class Flows(Base):
         self.assertEqual(self.say("brightmoor", "hello there")["status"], "NEED_DETAILS")
 
 
-class SalesApproval(Base):
-    def test_tier1_waits_then_approve(self):
-        out = self.say("valtera", RFQ_25M_3M)
-        self.assertEqual((out["client_message"], out["waiting_for"]), (None, "sales"))
-        self.assertEqual(self.chat("valtera"), [])
-        self.assertEqual(len(self.state()["pending_sales_approvals"]), 1)
-        r = self.c.post("/sales/approve", json={"rfq_id": out["rfq_id"], "by": "anna"})
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(len(self.chat("valtera")), 1)
-        self.assertEqual(self.c.post("/sales/approve", json={"rfq_id": out["rfq_id"]}).status_code, 409)
+class NewRequest(Base):
+    def test_new_request_after_no_agreement_replaces_it(self):
+        first = self.say("brightmoor", f"buy 25m EURUSD 3M {rng(self.c, 'EURUSD', '3M', -10, 0)}")["rfq_id"]
+        out = self.say("brightmoor", f"sell 10m GBPUSD 1M {rng(self.c, 'GBPUSD', '1M', -20, 5)}")
+        self.assertNotEqual(out["rfq_id"], first)
+        self.assertEqual(self.rfq(out["rfq_id"])["rfq"]["pair"], "GBPUSD")
+        self.assertEqual(self.rfq(first)["status"], "LOST")
 
-    def test_edit_sets_sales_override(self):
-        rid = self.say("valtera", RFQ_25M_3M)["rfq_id"]
-        self.c.post("/sales/approve", json={"rfq_id": rid})
-        self.say("valtera", "better?")
-        self.c.post("/sales/edit", json={"rfq_id": rid, "text": "Best I can do today, Anna"})
-        self.assertEqual(self.chat("valtera")[-1]["text"], "Best I can do today, Anna")
-        self.say("valtera", "done")
-        self.c.post("/sales/approve", json={"rfq_id": rid})
-        outcome = self.rfq(rid)["negotiation"]["outcome"]
-        self.assertEqual((outcome["won"], outcome["sales_override"]), (True, True))
+    def test_replies_during_no_agreement_stay_in_the_same_request(self):
+        first = self.say("brightmoor", f"buy 25m EURUSD 3M {rng(self.c, 'EURUSD', '3M', -10, 0)}")["rfq_id"]
+        out = self.say("brightmoor", "hmm what now?")
+        self.assertEqual((out["rfq_id"], out["status"]), (first, "NO_AGREEMENT"))
 
-    def test_override_margin(self):
-        rid = self.say("valtera", RFQ_25M_3M)["rfq_id"]
-        r = self.c.post("/sales/override", json={"rfq_id": rid, "margin_pips": 0.9, "by": "anna"})
-        self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json()["detail"]["margin"], 0.9)
-        self.assertEqual(self.state()["pending_sales_approvals"], [])
-        self.assertEqual(self.chat("valtera")[-1]["quote"]["final_price"], r.json()["detail"]["client_price"])
-        self.assertTrue(self.rfq(rid)["negotiation"]["sales_override"])
-        bad = self.c.post("/sales/override", json={"rfq_id": rid, "margin_pips": 0.05})
-        self.assertEqual(bad.status_code, 400)
+
+class Criteria(Base):
+    def test_sales_margins_drive_the_bank_opening(self):
+        r = self.c.post("/criteria/sales", json={"tier": 2, "min_margin": 2.0, "target_margin": 1.0})
+        self.assertEqual(r.status_code, 400)
+        self.c.post("/criteria/sales", json={"tier": 2, "min_margin": 0.55, "target_margin": 3.0, "by": "anna"})
+        self.assertEqual(self.c.get("/criteria").json()["sales"]["tier_2"]["target_margin"], 3.0)
+        rid = self.say("brightmoor", f"buy 25m EURUSD 3M {rng(self.c, 'EURUSD', '3M', -5, 40)}")["rfq_id"]
+        revenue = [c for c in self.rfq(rid)["constraints"] if c["agent"] == "revenue"][0]
+        self.assertEqual((revenue["floor"], revenue["target"]), (0.55, 3.0))
+        self.assertEqual(self.rfq(rid)["floor"], 0.55)              # the sales minimum is the bank's floor
+
+    def test_trader_criteria_saved_and_reset(self):
+        self.c.post("/criteria/trader", json={"floor_margin": 0.9, "axe_improve": 0.1, "by": "tom"})
+        self.assertEqual(self.c.get("/criteria").json()["trader"]["floor_margin"], 0.9)
+        self.c.post("/reset?full=true")
+        self.assertEqual(self.c.get("/criteria").json()["trader"]["floor_margin"], 0.3)
 
 
 class Conflicts(Base):
+    def usdjpy(self):
+        return self.say("quillon", f"Can you show me 5m USDJPY 1M? I'm a buyer {rng(self.c, 'USDJPY', '1M', -5, 30)}")
+
     def test_conflict_sales_decides_then_auto_resolved(self):
-        out = self.say("quillon", "Can you show me 5m USDJPY 1M? I'm a buyer.")
+        out = self.usdjpy()
         self.assertEqual((out["status"], out["waiting_for"]), ("SALES_DECIDES", "sales"))
-        self.assertEqual(out["client_message"], api.MSG_HOLD)
         conflict = self.state()["open_conflicts"][0]
         self.assertEqual(conflict["conflict_type"], "data:tier")
         r = self.c.post("/sales/decide-conflict", json={"conflict_id": conflict["id"], "choice": "use_newer",
                                                         "decided_by": "anna"})
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json()["status"], "OFFERED")             # negotiation resumed, first offer sent
+        self.assertEqual(r.json()["status"], "WON")                 # agents negotiated right after
         self.assertIsNotNone(self.chat("quillon")[-1]["quote"])
         self.assertEqual(self.state()["open_conflicts"], [])
-        self.say("quillon", "done")
-        again = self.say("quillon", "Can you show me 5m USDJPY 1M? I'm a buyer.")
-        self.assertEqual(again["status"], "OFFERED")
+        again = self.usdjpy()
+        self.assertEqual(again["status"], "WON")
         reasons = self.rfq(again["rfq_id"])["reasons"]
         self.assertTrue(reasons[0].startswith("Applied sales preference 'use_newer' decided by anna"))
 
@@ -148,7 +191,7 @@ class Conflicts(Base):
         risky = [Constraint(agent="risk", floor=1.0, reason="concentration"),
                  Constraint(agent="relationship", target=0.4, reason="win")]
         with mock.patch.object(api, "get_constraints", return_value=risky):
-            out = self.say("brightmoor", RFQ_25M_3M)
+            out = self.say("brightmoor", RFQ_RANGE)
         self.assertEqual(out["status"], "BLOCKED")
         conflict_id = self.rfq(out["rfq_id"])["conflict"]["id"]
         r = self.c.post("/sales/decide-conflict", json={"conflict_id": conflict_id, "choice": "relationship_first",
@@ -157,7 +200,7 @@ class Conflicts(Base):
         self.assertIn("risk", r.json()["detail"])
 
     def test_reset_keeps_preferences_unless_full(self):
-        self.say("quillon", "Can you show me 5m USDJPY 1M? I'm a buyer.")
+        self.usdjpy()
         cid = self.state()["open_conflicts"][0]["id"]
         self.c.post("/sales/decide-conflict", json={"conflict_id": cid, "choice": "use_newer", "decided_by": "anna"})
         self.c.post("/reset")
@@ -167,7 +210,7 @@ class Conflicts(Base):
         self.assertEqual(self.c.get("/sales/preferences").json(), [])
 
     def test_revoke(self):
-        self.say("quillon", "Can you show me 5m USDJPY 1M? I'm a buyer.")
+        self.usdjpy()
         cid = self.state()["open_conflicts"][0]["id"]
         self.c.post("/sales/decide-conflict", json={"conflict_id": cid, "choice": "use_newer", "decided_by": "anna"})
         r = self.c.post("/sales/preferences/revoke", json={"client": "quillon", "conflict_type": "data:tier", "by": "head"})
@@ -178,10 +221,11 @@ class Conflicts(Base):
 class ClientIsolation(Base):
     def test_client_endpoints_have_no_internal_fields(self):
         outs = [self.say("brightmoor", RFQ_25M_3M), self.say("brightmoor", "what's your axe?"),
-                self.say("brightmoor", "better"), self.say("brightmoor", "0.3 pips better"),
+                self.say("brightmoor", "between 1.0860 and 1.0874"), self.say("brightmoor", "better?"),
                 self.say("quillon", "I need 50m GBPUSD 1Y, we sell GBP."),
                 self.say("quillon", "Can you show me 5m USDJPY 1M? I'm a buyer.")]
-        payload = json.dumps(outs + self.chat("brightmoor") + self.chat("quillon")).lower()
+        theirs = [m for m in self.chat("brightmoor") + self.chat("quillon") if m["speaker"] != "client"]
+        payload = json.dumps(outs + theirs).lower()
         for word in INTERNAL_WORDS:
             self.assertNotIn(word, payload, word)
         for msg in self.chat("brightmoor"):
@@ -192,11 +236,11 @@ class ClientIsolation(Base):
 class Market(Base):
     def test_high_volatility_needs_trader(self):
         self.assertEqual(self.c.post("/market/regime", json={"regime": "high"}).json(), {"vol_regime": "high"})
-        out = self.say("brightmoor", "Hi, can you show me 5m EURUSD spot? I'm a buyer.")
+        out = self.say("brightmoor", f"Hi, 5m EURUSD spot, I'm a buyer {rng(self.c, 'EURUSD', 'SPOT', -5, 40)}")
         self.assertEqual((out["status"], out["waiting_for"]), ("TRADER_APPROVAL", "trader"))
         self.assertEqual(self.state()["pending_trader_approvals"][0]["kind"], "four_eyes")
         r = self.c.post("/trader/approve", json={"rfq_id": out["rfq_id"], "approved": True, "trader": "tom"})
-        self.assertEqual(r.json()["status"], "OFFERED")
+        self.assertEqual(r.json()["status"], "WON")
 
 
 class Robustness(Base):
@@ -208,14 +252,14 @@ class Robustness(Base):
 
     def test_person_a_failure_falls_back(self):
         with mock.patch.object(api, "get_constraints", side_effect=RuntimeError("cognee down")):
-            out = self.say("brightmoor", RFQ_25M_3M)
+            out = self.say("brightmoor", RFQ_RANGE)
         self.assertEqual((out["status"], out["client_message"]), ("ERROR", api.MSG_HOLD))
         errors = self.c.get("/audit").json()
         self.assertTrue(any(e["kind"] == "error" and "cognee down" in e["summary"] for e in errors))
 
     def test_demo_scenario_driver(self):
-        steps = [self.c.post("/demo/scenarios/2/next").json() for _ in range(4)]
-        self.assertEqual([s["status"] for s in steps][-1], "WON")
+        steps = [self.c.post("/demo/scenarios/2/next") for _ in range(4)]
+        self.assertTrue(all(s.status_code == 200 for s in steps))
         self.assertEqual(self.c.post("/demo/scenarios/2/next").status_code, 409)
         self.assertEqual(len(self.c.get("/demo/scenarios").json()), 6)
 

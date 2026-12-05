@@ -46,13 +46,21 @@ def risk_agent(rfq: RFQ) -> Constraint:
 
 # ------------------------------------------------------------------ trader
 def trader_agent(rfq: RFQ) -> Constraint:
-    mem = store.private("trader")
-    axe = mem["axes"].get(rfq.pair)
+    """The axe comes from the live book in the database (engine/positions.py): long the pair -> the bank
+    wants to sell it, short -> buy. If the client's trade reduces our position, we improve the price."""
+    from engine import criteria, positions  # the trader's book and rules (MongoDB, mirrored to Cognee)
+
+    rules = criteria.trader_rules()
+    improve = float(rules.get("axe_improve", 0.4))
+    floor = float(rules.get("floor_margin", 0.3))
+    wants, size = positions.axe_for(rfq.pair)
+    net = positions.net_base_position(rfq.pair)
+    book = f"book {'long' if net > 0 else 'short' if net < 0 else 'flat'} {rfq.pair[:3]} {abs(net):g}m"
     bank_side = "sell" if rfq.side == "buy" else "buy"
-    if axe and axe["bank_wants_to"] == bank_side and rfq.notional <= axe["max_size_m"]:
-        return Constraint(agent="trader",
-                          reason=f"SKEW:+{axe['improve_pips']} axe matches client side (internal)")
-    return Constraint(agent="trader", reason="no axe on this side: standard pricing")
+    if wants == bank_side and rfq.notional <= size:
+        return Constraint(agent="trader", floor=floor,
+                          reason=f"SKEW:+{improve:g} {book}, axed to {wants} (internal)")
+    return Constraint(agent="trader", floor=floor, reason=f"no axe on this side ({book}): standard pricing")
 
 
 # ------------------------------------------------------------------ relationship

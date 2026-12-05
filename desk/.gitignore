@@ -12,3 +12,5 @@ engine/state/
 data/sales_preferences.json
 data/audit_fallback.jsonl
 data/feedback_requests.json
+data/positions.json
+data/criteria.json
