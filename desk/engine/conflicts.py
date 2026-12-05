@@ -24,7 +24,6 @@ from pydantic import BaseModel, Field
 from agents import record_sales_decision
 from engine import audit
 from engine.pricing import MARGIN_RANGE_BY_TIER
-from shared.config import DATA_DIR
 from shared.contracts import RFQ, Constraint
 
 if TYPE_CHECKING:
@@ -43,7 +42,7 @@ RISK_KEYWORDS = ("credit", "limit", "kyc", "sanction", "veto")
 CONFLICT_PREFIX = "CONFLICT:"
 PENDING_RISK_REVIEW = "Pending risk review"
 
-PREFERENCES_PATH = DATA_DIR / "sales_preferences.json"
+PREFERENCES_PATH = audit.RUNTIME_DIR / "sales_preferences.json"   # data/ unless DESK_RUNTIME_DIR is set
 
 COMMERCIAL_CHOICES = {"relationship_first", "margin_first", "custom"}
 DATA_CHOICES = {"use_newer", "use_older", "custom"}

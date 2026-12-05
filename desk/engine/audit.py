@@ -32,7 +32,7 @@ FEEDBACK_FALLBACK_PATH = RUNTIME_DIR / "feedback_requests.json"
 
 KINDS = {"message_received", "rfq_parsed", "constraints", "checks", "conflict", "preference_applied",
          "decision", "offer", "client_reply", "guardrail", "sales_action", "trader_action", "outcome",
-         "feedback"}
+         "feedback", "market", "error"}
 
 _db = None                 # pymongo Database once connected
 _mongo_down = False        # set after the first failure: stop trying, use the file
@@ -228,3 +228,23 @@ def clear_feedback_requests() -> None:
         except Exception as exc:
             _mongo_failed(exc)
     FEEDBACK_FALLBACK_PATH.unlink(missing_ok=True)
+
+
+def mongo_status() -> str:
+    return "connected" if _mongo() is not None else "fallback"
+
+
+def archive_trail() -> str:
+    """Demo full reset: start a fresh trail WITHOUT deleting anything. The local file is renamed and
+    the MongoDB collection is renamed to audit_archive_<timestamp>."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    db = _mongo()
+    if db is not None:
+        try:
+            if db[AUDIT_COLLECTION].estimated_document_count():
+                db[AUDIT_COLLECTION].rename(f"{AUDIT_COLLECTION}_archive_{stamp}")
+        except Exception as exc:
+            _mongo_failed(exc)
+    if AUDIT_FALLBACK_PATH.exists():
+        AUDIT_FALLBACK_PATH.rename(AUDIT_FALLBACK_PATH.with_name(f"audit_archive_{stamp}.jsonl"))
+    return stamp

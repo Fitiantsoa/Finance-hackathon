@@ -2,12 +2,32 @@
 without the real agents. Same signatures as interface.py."""
 from __future__ import annotations
 
+import re
+
 from shared.contracts import RFQ, Constraint, Decision, Outcome
 
 
+_CCY = r"(EUR|GBP|USD|JPY|CHF|AUD|CAD|RUB|IRR|KPW)"
+_NICKNAMES = {"cable": "GBPUSD", "fiber": "EURUSD", "yen": "USDJPY"}
+_TENOR_WORDS = [(r"\bspot\b", "SPOT"), (r"\b1\s*w(ee)?k?\b", "1W"), (r"\b(1|one)\s*months?\b", "1M"),
+                (r"\b(3|three)\s*months?\b", "3M"), (r"\b(1|one)\s*y(ea)?r?\b", "1Y"),
+                (r"\b1w\b", "1W"), (r"\b1m\b", "1M"), (r"\b3m\b", "3M")]
+
+
 def parse_rfq(text: str) -> RFQ:
-    return RFQ(id="rfq-fake-001", client="valtera", pair="EURUSD", side="buy",
-               notional=25.0, tenor="3M", raw_text=text)
+    """Regex stand-in for Person A's parser. The engine sets the real id and client.
+    Raises ValueError when the message is not a price request (no pair or no amount)."""
+    t = text.lower()
+    m = re.search(rf"\b{_CCY}\s*/?\s*{_CCY}\b", text.upper())
+    pair = m.group(1) + m.group(2) if m else next((v for k, v in _NICKNAMES.items() if k in t), None)
+    amount = re.search(r"(\d+(?:\.\d+)?)\s*(m|mm|mio|million)\b", t)
+    if not pair or not amount:
+        raise ValueError("not a price request: need an amount and a currency pair")
+    rest = t[:amount.start()] + " " + t[amount.end():]          # "25m" must not be read as the tenor 1M
+    tenor = next((v for pat, v in _TENOR_WORDS if re.search(pat, rest)), "SPOT")
+    side = "sell" if re.search(r"\b(sell|seller|selling)\b", t) else "buy"
+    return RFQ(id="rfq-fake", client="unknown", pair=pair, side=side, notional=float(amount.group(1)),
+               tenor=tenor, raw_text=text)
 
 
 def get_constraints(rfq: RFQ) -> list[Constraint]:
