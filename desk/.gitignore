@@ -7,3 +7,8 @@ venv/
 .streamlit/secrets.toml
 agents/state/
 engine/state/
+
+# runtime state (sales preferences learned during demos)
+data/sales_preferences.json
+data/audit_fallback.jsonl
+data/feedback_requests.json

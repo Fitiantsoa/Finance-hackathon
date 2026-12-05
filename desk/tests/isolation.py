@@ -1,0 +1,15 @@
+"""Test isolation: import this BEFORE anything from engine/ or shared/.
+Runtime files (audit, feedback flags) go to a temp folder and MongoDB is never contacted."""
+import atexit
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # desk/
+
+_runtime = tempfile.mkdtemp(prefix="desk-tests-")
+atexit.register(shutil.rmtree, _runtime, ignore_errors=True)
+os.environ["DESK_RUNTIME_DIR"] = _runtime
+os.environ["MONGODB_URI"] = ""          # wins over desk/.env (load_dotenv does not override)

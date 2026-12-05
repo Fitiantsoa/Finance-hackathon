@@ -6,6 +6,8 @@ what happens next. Plain Python, no LLM: "AI talks, code decides".
 Checks run in this order and stop at the first that decides:
   1 KYC  2 restricted currency  3 agent veto  4 credit exposure  5 data conflict
   6 agent disagreement  7 four-eyes (trader approval)  8 auto-quote  9 negotiate
+At 5 and 6 a conflict is resolved by a stored sales preference when one applies
+(engine/conflicts.py), escalated to sales otherwise; risk conflicts are blocked.
 
 Client profile = one entry of data/clients.json: status, tier, credit_limit, credit_used
 (credit in millions of USD of exposure), optional auto_quote_limit (millions).
@@ -19,6 +21,9 @@ import re
 
 from pydantic import BaseModel, Field
 
+from engine import audit
+from engine import conflicts as conflict_store
+from engine.conflicts import PENDING_RISK_REVIEW, Conflict
 from engine.pricing import PriceBreakdown, build_price, load_market
 from shared.contracts import RFQ, Constraint, Decision, DecisionStatus
 
@@ -46,7 +51,6 @@ AUTO_QUOTE_VOL_REGIMES = {"normal"}
 # When one agent's view must win in a summary or tie-break, earlier wins.
 AGENT_PRIORITY = ["risk", "trader", "revenue", "relationship"]
 
-CONFLICT_PREFIX = "CONFLICT:"
 SKEW_RE = re.compile(r"^\s*SKEW:\s*([+-]?\d+(?:\.\d+)?)")
 
 
@@ -65,6 +69,8 @@ class ArbiterResult(BaseModel):
     exposure: float | None = Field(None, description="credit exposure of this RFQ, millions of USD")
     breakdown: PriceBreakdown | None = None
     checks: list[Check] = Field(default_factory=list)
+    conflict: Conflict | None = None     # attached when sales must decide (or a preference resolved it)
+    vol_regime: str = "normal"
 
 
 # --- Helpers --------------------------------------------------------------------------
@@ -107,12 +113,6 @@ def credit_exposure(rfq: RFQ) -> float:
     return notional_usd(rfq) * EXPOSURE_FACTOR_BY_TENOR[rfq.tenor]
 
 
-def stored_sales_preference(client: str, conflict_type: str) -> str | None:
-    """>>> HOOK for step 5: how sales resolved this kind of conflict for this client before.
-    Will return the stored choice (e.g. 'relationship_first'); for now always None."""
-    return None
-
-
 def _zone(constraints: list[Constraint], tier: int) -> tuple[float, float, Constraint | None, Constraint | None]:
     """Zone of agreement: floor = max of agent floors, target = min of agent targets.
     Returns (floor, target, agent setting the floor, agent setting the target)."""
@@ -141,8 +141,35 @@ def _fmt(x: float | None) -> str:
 
 def evaluate(rfq: RFQ, constraints: list[Constraint], client_profile: dict | None,
              vol_regime: str = "normal") -> ArbiterResult:
+    audit.log_event("constraints", rfq.id, "system", {"constraints": constraints},
+                    f"{len(constraints)} agent constraints received", client=rfq.client)
+    result = _evaluate(rfq, constraints, client_profile, vol_regime)
+    _audit_result(rfq, result)
+    return result
+
+
+def _audit_result(rfq: RFQ, result: ArbiterResult) -> None:
+    """checks, conflict, preference_applied, decision (internal data: audit trail only)."""
+    log = lambda kind, payload, summary: audit.log_event(kind, rfq.id, "system", payload, summary,  # noqa: E731
+                                                         client=rfq.client)
+    log("checks", {"checks": result.checks},
+        "Checks: " + ", ".join(f"{c.name} {'ok' if c.passed else 'X'}" for c in result.checks))
+    if result.conflict is not None:
+        c = result.conflict
+        log("conflict", c, f"Conflict {c.conflict_type} ({c.kind}): {c.status}")
+        if c.status == "auto_resolved":
+            applied = next((r for r in result.decision.reasons if r.startswith("Applied sales preference")), "")
+            log("preference_applied", {"conflict_type": c.conflict_type, "reason": applied}, applied)
+    rng = f", range {result.floor:g}-{result.target:g} pips" if result.floor is not None and result.target is not None else ""
+    log("decision", {"decision": result.decision, "floor": result.floor, "target": result.target,
+                     "skew": result.skew, "exposure": result.exposure, "breakdown": result.breakdown},
+        f"Arbiter: {result.decision.status.value}{rng}")
+
+
+def _evaluate(rfq: RFQ, constraints: list[Constraint], client_profile: dict | None,
+              vol_regime: str = "normal") -> ArbiterResult:
     checks: list[Check] = []
-    result = ArbiterResult(decision=Decision(rfq_id=rfq.id, status=DecisionStatus.BLOCKED))
+    result = ArbiterResult(decision=Decision(rfq_id=rfq.id, status=DecisionStatus.BLOCKED), vol_regime=vol_regime)
 
     def finish(status: DecisionStatus, reasons: list[str], price: float | None = None) -> ArbiterResult:
         result.decision = Decision(rfq_id=rfq.id, status=status, price=price, reasons=reasons)
@@ -185,31 +212,87 @@ def evaluate(rfq: RFQ, constraints: list[Constraint], client_profile: dict | Non
     checks.append(Check(name="credit", passed=True,
                         detail=f"exposure {exposure:.2f}m + used {used:.2f}m <= limit {limit:.2f}m"))
 
+    # 5 and 6: conflicts. Sales decides commercial / data conflicts (or a stored preference
+    # does), risk conflicts are blocked. Earlier checks (KYC, restricted, veto, credit) always ran.
+    conflict = conflict_store.build_conflict(rfq, constraints)
+    result.conflict = conflict
+    applied_reason: str | None = None
+    pref_range: tuple[float, float] | None = None
+
+    def handle(conflict: Conflict, check_name: str, reasons: list[str]) -> ArbiterResult | None:
+        """Returns a final result, or None when a stored preference resolved the conflict."""
+        nonlocal applied_reason, pref_range
+        checks.append(Check(name=check_name, passed=False, detail="; ".join(reasons)))
+        if conflict.kind == "risk":
+            conflict.status = "blocked"
+            checks.append(Check(name="sales_preference", passed=False,
+                                detail="not applied: risk conflicts need a risk review"))
+            return finish(DecisionStatus.BLOCKED, [PENDING_RISK_REVIEW] + reasons)
+        pref, why = conflict_store.find_preference_with_reason(rfq.client, conflict.conflict_type,
+                                                               rfq.notional, rfq.tenor)
+        if pref is not None:
+            try:
+                pref_range = conflict_store.range_for_choice(conflict, pref.choice, pref.floor, pref.target)
+            except ValueError as exc:
+                pref, why = None, f"Stored preference not applied: {exc}"
+        if pref is None:
+            checks.append(Check(name="sales_preference", passed=False, detail=f"not applied: {why}"))
+            extra = [why] if why.startswith("Stored preference not applied") else []
+            return finish(DecisionStatus.SALES_DECIDES, reasons + extra)
+        conflict_store.mark_applied(pref)
+        conflict.status = "auto_resolved"
+        applied_reason = why
+        checks.append(Check(name="sales_preference", passed=True,
+                            detail=f"applied: {why}, range {pref_range[0]:g} to {pref_range[1]:g} pips"))
+        return None
+
     # 5. Data conflict flagged by the agents
-    conflicts = [c for c in _by_priority(constraints) if (c.reason or "").startswith(CONFLICT_PREFIX)]
-    if conflicts:
-        reasons = [f"{c.agent}: {c.reason[len(CONFLICT_PREFIX):].strip()}" for c in conflicts]
-        checks.append(Check(name="data_conflict", passed=False, detail="; ".join(reasons)))
-        return finish(DecisionStatus.SALES_DECIDES, ["Contradictory client data, sales must decide"] + reasons)
-    checks.append(Check(name="data_conflict", passed=True, detail="no conflict flagged"))
+    if conflict is not None and conflict.origin == "data":
+        texts = conflict.details.get("all", {})
+        reasons = ["Contradictory client data, sales must decide"] + [f"{a}: {t}" for a, t in texts.items()]
+        done = handle(conflict, "data_conflict", reasons)
+        if done is not None:
+            return done
+    else:
+        checks.append(Check(name="data_conflict", passed=True, detail="no conflict flagged"))
 
     # 6. Agent disagreement (zone of agreement)
-    floor, target, floor_c, target_c = _zone(constraints, tier)
-    result.floor, result.target = floor, target
-    if floor > target:
-        conflict_type = f"{floor_c.agent}_vs_{target_c.agent}"
-        preference = stored_sales_preference(rfq.client, conflict_type)   # >>> HOOK (step 5)
-        if preference is None:
+    if pref_range is not None:
+        floor, target = pref_range
+        checks.append(Check(name="agent_disagreement", passed=True,
+                            detail=f"range {floor:g} to {target:g} pips from the sales preference"))
+    else:
+        floor, target, floor_c, target_c = _zone(constraints, tier)
+        result.floor, result.target = floor, target
+        if conflict is not None and conflict.origin == "commercial":
             views = [f"{c.agent} floor {_fmt(c.floor)} / target {_fmt(c.target)} pips"
                      for c in _by_priority(constraints) if c.floor is not None or c.target is not None]
-            reason = f"Agents disagree: floor {floor:g} > target {target:g} pips ({conflict_type})"
-            checks.append(Check(name="agent_disagreement", passed=False, detail=f"{reason}: " + "; ".join(views)))
-            return finish(DecisionStatus.SALES_DECIDES, [reason] + views)
-        # Step 5 will apply the stored preference here and continue.
-    checks.append(Check(name="agent_disagreement", passed=True, detail=f"range {floor:g} to {target:g} pips"))
+            reason = f"Agents disagree: floor {floor:g} > target {target:g} pips ({conflict.conflict_type})"
+            done = handle(conflict, "agent_disagreement", [reason] + views)
+            if done is not None:
+                return done
+            floor, target = pref_range
+        else:
+            checks.append(Check(name="agent_disagreement", passed=True, detail=f"range {floor:g} to {target:g} pips"))
+
+    _price_and_route(rfq, constraints, client_profile, vol_regime, floor, target, result, checks,
+                     [applied_reason] if applied_reason else [])
+    return result
+
+
+def _price_and_route(rfq: RFQ, constraints: list[Constraint] | None, client_profile: dict, vol_regime: str,
+                     floor: float, target: float, result: ArbiterResult, checks: list[Check],
+                     extra_reasons: list[str]) -> None:
+    """Checks 7 to 9 with a known range: four-eyes, auto-quote, negotiate. Fills `result`."""
+    result.floor, result.target = floor, target
+    tier = int(client_profile.get("tier", 3))
+
+    def finish(status: DecisionStatus, reasons: list[str], price: float | None = None) -> None:
+        result.decision = Decision(rfq_id=rfq.id, status=status, price=price, reasons=extra_reasons + reasons)
+        result.checks = checks
 
     # Price at the target margin (needed for the four-eyes warning check and every quote below).
-    skew = parse_skew(constraints)
+    skew = parse_skew(constraints) if constraints is not None else result.skew
     result.skew = skew
     breakdown = build_price(rfq, margin_pips=target, skew_pips=skew, vol_regime=vol_regime)
     result.breakdown = breakdown
@@ -253,3 +336,17 @@ def evaluate(rfq: RFQ, constraints: list[Constraint], client_profile: dict | Non
     return finish(DecisionStatus.NEGOTIATING,
                   [f"Negotiate between {floor:g} and {target:g} pips margin, first offer at {target:g}"],
                   breakdown.final_price)
+
+
+def continue_with_range(rfq: RFQ, prior: ArbiterResult, floor: float, target: float,
+                        client_profile: dict) -> ArbiterResult:
+    """After a sales decision: keep the checks already run, then run four-eyes / auto-quote /
+    negotiate with the decided range. The skew and volatility regime come from `prior`."""
+    checks = [c for c in prior.checks if c.name not in ("four_eyes", "auto_quote", "negotiate")]
+    checks.append(Check(name="sales_decision", passed=True, detail=f"sales decided range {floor:g} to {target:g} pips"))
+    result = ArbiterResult(decision=prior.decision, skew=prior.skew, exposure=prior.exposure,
+                           conflict=prior.conflict, vol_regime=prior.vol_regime)
+    _price_and_route(rfq, None, client_profile, prior.vol_regime, floor, target, result, checks,
+                     [f"Sales decided range {floor:g} to {target:g} pips"])
+    _audit_result(rfq, result)
+    return result
